@@ -1,0 +1,62 @@
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const {randomUUID}=require('node:crypto');
+const {spawn}=require('node:child_process');
+
+module.exports=function(root,timeline){
+ const tmp=path.join(root,'tmp'),current=path.join(tmp,'alperna-app-run'),record=path.join(tmp,'timeline-export.json');
+ let starting=false;
+ async function save(item){const pending=record+'.'+randomUUID();await fs.writeFile(pending,JSON.stringify(item),{flag:'wx'});await fs.rename(pending,record);}
+ async function status(){
+  let item;try{item=JSON.parse(await fs.readFile(record,'utf8'));}catch(e){if(e.code==='ENOENT')return {state:'idle'};throw e;}
+  const ready=await fs.stat(item.output).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
+  if(ready?.size)return {...item,state:'ready',done:item.total};
+  const log=await fs.readFile(path.join(item.run,'render.log'),'utf8').catch(e=>{if(e.code==='ENOENT')return '';throw e;});
+  const done=new Set([...log.matchAll(/^(?:Klar|Redan klar|Återbruk) (\d+)\/\d+$/gm)].map(x=>x[1])).size;
+  let alive=false;if(item.pid)try{process.kill(item.pid,0);alive=true;}catch(e){if(e.code!=='ESRCH')alive=true;}
+  const state=item.error||log.includes('Traceback')||!alive?'failed':log.includes('Sätter ihop slutfilmen')?'assembling':'encoding';
+  return {...item,state,done};
+ }
+ async function readState(){let state;await timeline.handle({method:'GET'},(code,data)=>{if(code!==200)throw Error('Tidslinjen kunde inte läsas.');state=data;},'/tidslinje/data');return state;}
+ async function start(revision){
+  if(starting)throw Object.assign(Error('En export håller redan på att starta.'),{status:409});
+  starting=true;
+  try{
+   const prior=await status();if(['encoding','assembling'].includes(prior.state))throw Object.assign(Error('En filmexport pågår redan.'),{status:409});
+   const before=await readState();if(before.revision!==revision)throw Object.assign(Error('Tidslinjen har ändrats. Uppdatera vyn innan du exporterar.'),{status:409});
+   const snapshot=await timeline.snapshot();
+   const film=JSON.parse(snapshot?.plan??await fs.readFile(path.join(current,'filmplan.json')));
+   film.plan=film.plan.map(segment=>({...segment,reuse:false}));
+   const plan=Buffer.from(JSON.stringify(film));
+   const chapters=snapshot?.chapters??JSON.parse(await fs.readFile(path.join(current,'chapters.json'),'utf8'));
+   const cues=snapshot?.cues??JSON.parse(await fs.readFile(path.join(current,'cues.json'),'utf8'));
+   if((await readState()).revision!==revision)throw Object.assign(Error('Tidslinjen ändrades under förberedelsen. Försök igen.'),{status:409});
+   const id=randomUUID(),run=path.join(tmp,'tidslinje-export-'+id);
+   await fs.mkdir(run);
+   await fs.writeFile(path.join(run,'filmplan.json'),plan,{flag:'wx'});
+   await fs.writeFile(path.join(run,'chapters.json'),JSON.stringify(chapters),{flag:'wx'});
+   await fs.writeFile(path.join(run,'cues.json'),JSON.stringify(cues),{flag:'wx'});
+   const output=path.join(path.dirname(root),'Bra Grus - klippning '+revision+' - '+id.slice(0,8)+'.mp4');
+   const item={id,run,output,revision,total:JSON.parse(plan).plan.length,started:new Date().toISOString()};
+   const log=await fs.open(path.join(run,'render.log'),'wx');
+   try{
+    await save(item);
+    const env={...process.env,BRA_GRUS_STUDIO:root,BRA_GRUS_RUN:run,BRA_GRUS_JOB:run,BRA_GRUS_TARGET:output,BRA_GRUS_PREVIEW:'0'};
+    delete env.BRA_GRUS_PREVIEW_BASE;
+    const child=spawn('/usr/bin/caffeinate',['-i','/usr/bin/python3','-B',path.join(root,'alperna-engine','render-from-app.py')],{cwd:path.join(root,'alperna-engine'),detached:true,env,stdio:['ignore',log.fd,log.fd]});
+    await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+    item.pid=child.pid;await save(item);child.unref();
+    return {...item,state:'encoding',done:0};
+   }catch(error){item.error=error.message;await save(item);throw error;}finally{await log.close();}
+  }finally{starting=false;}
+ }
+ return async function(req,send){
+  if(req.method==='GET')return send(200,await status());
+  if(req.method!=='POST')return send(405,{error:'Metoden stöds inte.'});
+  if(req.headers.origin!==`http://${req.headers.host}`)return send(403,{error:'Ogiltigt ursprung.'});
+  req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)return send(413,{error:'För stor begäran.'});}
+  let input;try{input=JSON.parse(body);}catch{return send(400,{error:'Ogiltig exportbegäran.'});}
+  if(!Number.isInteger(input?.revision)||input.revision<0)return send(400,{error:'Ogiltig tidslinjeversion.'});
+  try{return send(202,await start(input.revision));}catch(e){return send(e.status||500,{error:e.message});}
+ };
+};
