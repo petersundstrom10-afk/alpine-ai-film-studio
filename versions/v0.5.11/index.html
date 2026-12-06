@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="sv"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Bra Grus</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111917;color:#eef6ef;font:16px system-ui}main{max-width:850px;margin:auto;padding:55px 24px}h1{font-size:clamp(34px,6vw,57px);font-weight:550;letter-spacing:-.05em;margin:0 0 32px}form{background:#1b2824;padding:24px;border:1px solid #35443e;border-radius:16px;display:grid;gap:16px}label{display:grid;gap:7px}.row,.actions{display:flex;flex-wrap:wrap;gap:12px}.row label{flex:1;min-width:145px}.checks{display:flex;flex-wrap:wrap;gap:20px}.checks label{display:flex;align-items:center}input,select,button{font:inherit;border:1px solid #53675d;border-radius:8px;padding:10px;color:inherit;background:#101b16;width:100%}input[type=checkbox],button{width:auto}button{cursor:pointer}button:disabled{opacity:.5;cursor:wait}button.primary{color:#102018;background:#bce4ba;border-color:#bce4ba}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;background:#0a100e;padding:16px;border-radius:8px}small{color:#bfcdc3}
+
+.register{margin-top:24px;padding:20px 24px;background:#1b2824;border:1px solid #35443e;border-radius:16px}
+.register summary{font-weight:600;cursor:pointer}.register form{border:0;padding:16px 0 0;background:none}
+.register textarea{box-sizing:border-box;width:100%;min-height:320px;resize:vertical;font:inherit;line-height:1.55;border:1px solid #53675d;border-radius:8px;padding:12px;color:inherit;background:#101b16}
+
+.review-link{display:inline-block;margin:0 0 22px;padding:10px 14px;border:1px solid #53675d;border-radius:8px;color:#bce4ba;text-underline-offset:4px}
+#render-clock{padding:15px 20px;margin:0 0 20px;border:1px solid #53675d;border-radius:12px;background:#1a2924}
+#render-clock h2{font-size:.875rem;margin:0 0 6px}
+#render-clock strong{display:block;color:#bce4ba;font-size:clamp(2rem,5vw,3.35rem);font-weight:750;letter-spacing:-.045em;line-height:1.1;font-variant-numeric:tabular-nums}
+#render-clock progress{display:block;width:100%;height:8px;margin:12px 0 7px;accent-color:#bce4ba}
+#render-clock small{color:#bfcdc3}
+#start-alperna{margin:10px 0 0 12px}
+</style><main><h1>Bra Grus</h1>
+<a class="review-link" id="review-link" href="#">Klippgranskning</a>
+<a class="review-link" id="timeline-link" href="#">Tidslinje</a>
+<a class="review-link" id="dialog-link" href="#">Redigeringsdialog</a>
+<section id="render-clock" hidden aria-labelledby="render-title">
+<h2 id="render-title"></h2>
+<strong></strong>
+<progress aria-label="Renderingsförlopp"></progress>
+<small></small>
+<button type="button" id="start-alperna" hidden>Starta om Alperna från originalklippen</button>
+<output id="alperna-start-status" role="status"></output>
+</section>
+<form>
+<label>Källmapp <input name="source" required></label>
+<label>Exportmapp <input name="output" required></label>
+<div class="row"><label>Maxlängd (minuter) <input name="minutes" type="number" min="1" max="60" value="60" required></label>
+<label>Upplösning <select name="res"><option value="original">Original (första valda klippet)</option><option value="1080">1920 × 1080</option></select></label></div>
+<label>Musikfil på Namnlös (valfri) <input name="music" placeholder="/Volumes/Namnlös/…"></label>
+<div class="checks"><label><input name="stab" type="checkbox"> Stabilisering</label><label><input name="color" type="checkbox"> Färgjustering</label></div>
+<div class="actions"><button value="inventory">Inventera</button><button value="test">Testexport (5 sek)</button><button class="primary" value="film">Analysera och exportera</button></div>
+<small>Plats och höjd visas där DJI-spåret har tidsatta GPS-punkter. Lokal ortsdata från GeoNames (CC BY 4.0).</small>
+</form><pre role="status" aria-live="polite">Redo</pre>
+<details class="register">
+<summary>Redigeringsregister</summary>
+<form id="register">
+<label>Villkor för Bra-Grus
+<textarea name="instructions" maxlength="8000" spellcheck="true" required disabled></textarea></label>
+<div class="actions"><button type="submit" class="primary" disabled>Spara villkor</button><small role="status" aria-live="polite"></small></div>
+</form>
+</details></main><script>(function browser(){
+ document.querySelector('#timeline-link').href=location.pathname.replace(/\/export\/?$/,'')+'/tidslinje';
+ document.querySelector('#dialog-link').href=location.pathname.replace(/\/export\/?$/,'')+'/dialog';
+ document.querySelector('#review-link').href=location.pathname.replace(/\/export\/?$/,'')+'/granskning';
+ const form=document.querySelector('form'), out=document.querySelector('pre'), buttons=[...form.querySelectorAll('button')];
+ const register=document.querySelector('#register');
+ const instructions=register.elements.instructions, save=register.querySelector('button'), feedback=register.querySelector('small');
+ const registerUrl=location.pathname.replace(/\/export\/?$/,'')+'/register';
+ fetch(registerUrl).then(async response=>{
+   if(!response.ok)throw Error((await response.json()).error);
+   instructions.value=(await response.json()).instructions;
+   instructions.disabled=false;
+   save.disabled=false;
+ }).catch(error=>{feedback.textContent=error.message;});
+ register.addEventListener('submit',async event=>{
+   event.preventDefault();
+   const text=instructions.value;
+   save.disabled=true;
+   feedback.textContent='Sparar…';
+   try{
+     const response=await fetch(registerUrl,{method:'PUT',headers:{'Content-Type':'text/plain; charset=utf-8'},body:text});
+     if(!response.ok)throw Error((await response.json()).error);
+     feedback.textContent='Villkoren är sparade.';
+   }catch(error){feedback.textContent=error.message;}
+   finally{save.disabled=false;}
+ });
+ const fetchStatus=async()=>{
+  const {job,sourceDefault,outputDefault}=await (await fetch(location.pathname.replace(/\/export\/?$/,'')+'/status')).json();
+  if(!form.dataset.ready){form.source.value=sourceDefault;form.output.value=outputDefault;form.dataset.ready='1';}
+  buttons.forEach(b=>b.disabled=Boolean(job?.busy));
+  if(!job)return;
+  if(job.result){
+   const r=job.result;
+   out.textContent=[`Klipp: ${r.clips} · LRF: ${r.proxies} · SRT/GPX: ${r.sidecars} · klipp med data-/textspår: ${r.data}`,`GPS-prov med koordinater: ${r.gpsHits}/${r.gpsChecks} · filmavsnitt med GPS-text: ${r.captions}`,`Källtid: ${Math.floor(r.seconds/60)} min ${r.seconds%60} s · läsfel: ${r.errors}`,`Rapport: ${r.saved}`,r.output?`Film: ${r.output}\n${r.verified.width} × ${r.verified.height} · ${r.verified.duration.toFixed(2)} s`:''].filter(Boolean).join('\n');
+  } else out.textContent=job.error || job.status;
+ };
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const data=Object.fromEntries(new FormData(form));
+  data.action=e.submitter.value;
+  buttons.forEach(b=>b.disabled=true);
+  try{
+   const r=await fetch(location.pathname.replace(/\/export\/?$/,'')+'/jobb',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+   if(!r.ok)throw Error((await r.json()).error);
+   await fetchStatus();
+  }catch(e){out.textContent=e.message;buttons.forEach(b=>b.disabled=false);}
+ });
+ fetchStatus().catch(e=>out.textContent=e.message);
+ setInterval(()=>fetchStatus().catch(()=>{}),1200);
+})();</script><script>const clockScript=document.createElement("script");clockScript.src=location.pathname.replace(/\/export\/?$/,'')+"/render-clock.js";document.head.append(clockScript);</script></html>
