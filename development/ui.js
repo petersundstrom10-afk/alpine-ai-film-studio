@@ -50,7 +50,7 @@ let viewTimer,viewQueue=Promise.resolve();
 function viewValue(){return {scale,head,left:$('scroll').scrollLeft/scale};}
 function saveView(){clearTimeout(viewTimer);viewTimer=setTimeout(()=>{const value=viewValue();viewQueue=viewQueue.then(()=>api.request('/tidslinje/vy',{method:'PUT',body:value})).catch(()=>say('Zoominställningen kunde inte sparas.'));},200);}
 function zoomValue(){$('zoom').value=Math.max(0,Math.min(100,(Math.log(scale)+4)/9*100));}
-function findPlayhead(){const sc=$('scroll');sc.scrollLeft=Math.max(0,head*scale-sc.clientWidth/2);ruler();saveView();}
+function findPlayhead(){if(!api.state)return;pausePlayback();head=0;$('scroll').scrollLeft=0;paintHead();seekVideo();ruler();saveView();}
 $('findHead').onclick=findPlayhead;
 $('zoom').oninput=()=>{const sc=$('scroll'),offset=head*scale-sc.scrollLeft;const anchor=offset>=0&&offset<=sc.clientWidth?offset:sc.clientWidth/2;scale=Math.exp(-4+$('zoom').value/100*9);render();sc.scrollLeft=Math.max(0,head*scale-anchor);ruler();saveView();};
 $('fit').onclick=()=>{scale=Math.max(.005,($('scroll').clientWidth-50)/Math.max(1,api.state?.duration||1));zoomValue();render();$('scroll').scrollLeft=0;ruler();saveView();};
