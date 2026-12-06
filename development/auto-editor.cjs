@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),{Readable}=require('node:stream'),{execFile,spawn}=require('node:child_process'),{promisify}=require('node:util');
 const run=promisify(execFile),hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const globalSelection=require('./global-selection.cjs');
 const codex='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 async function model(prompt,images,dir){
  return new Promise((resolve,reject)=>{
@@ -49,10 +50,17 @@ module.exports=function createAutoEditor(root,codeRoot,timeline,hooks={}){
 
    evidence.push({clipId:clip.id,source,images,analysis:{...analysis,from,to}});await atomic(path.join(dir,'analysis.json'),{basis:'sampled-still-images',rulesHash:hash(rules),revision:initial.revision,policy,evidence});await update({done:evidence.length});
   }
-  check();const budget=Math.floor(policy.targetSeconds*25)/25,chosen=new Map();let remaining=budget;
-  for(const item of [...evidence].filter(e=>e.analysis.keep).sort((a,b)=>b.analysis.score-a.analysis.score||a.clipId-b.clipId)){
-   const length=Math.floor(Math.min(item.analysis.to-item.analysis.from,remaining)*25)/25;if(length<.2)continue;
-   chosen.set(item.clipId,{from:item.analysis.from,to:Math.round((item.analysis.from+length)*25)/25});remaining=Math.round((remaining-length)*25)/25;
+  check();let chosen,globalPlan=null;
+  if(options.scope==='all'){
+   globalPlan=await globalSelection.plan(evidence,clips,rules,policy.targetSeconds,{ask,check,update,dir,
+    save:(name,data)=>atomic(path.join(dir,name),{...data,revision:initial.revision,rulesHash:hash(rules),evidenceHash:hash(evidence)})});
+   chosen=globalPlan.chosen;
+  }else{
+   const budget=Math.floor(policy.targetSeconds*25)/25;chosen=new Map();let remaining=budget;
+   for(const item of [...evidence].filter(e=>e.analysis.keep).sort((a,b)=>b.analysis.score-a.analysis.score||a.clipId-b.clipId)){
+    const length=Math.floor(Math.min(item.analysis.to-item.analysis.from,remaining)*25)/25;if(length<.2)continue;
+    chosen.set(item.clipId,{from:item.analysis.from,to:Math.round((item.analysis.from+length)*25)/25});remaining=Math.round((remaining-length)*25)/25;
+   }
   }
   if(!chosen.size)throw Error('Bildanalysen gav inget användbart filmurval. Tidslinjen är oförändrad.');
   const batch=clips.flatMap(c=>{const pick=chosen.get(c.id),next={id:c.id,from:pick?.from??c.from,to:pick?.to??c.to,omit:!pick};return next.from===c.from&&next.to===c.to&&next.omit===c.omit?[]:[next];});
@@ -60,10 +68,10 @@ module.exports=function createAutoEditor(root,codeRoot,timeline,hooks={}){
   for(const [file,before] of sourceStats){const now=await fs.stat(file);if(now.size!==before.size||now.mtimeMs!==before.mtimeMs)throw Error('En källfilm har ändrats under analysen.');}
   check();await update({phase:'applying'});
 
-  const next=await apply({revision:initial.revision,aiEvidence:evidence.map(e=>({id:e.clipId,reason:e.analysis.reason.slice(0,4000),observations:e.analysis.observations.slice(0,4000)})),targetSeconds:policy.targetSeconds,batch:batch.length?batch:[{id:clips[0].id,from:clips[0].from,to:clips[0].to,omit:false}]});
-  await update({state:'ready',phase:'review',revision:next.revision,duration:next.duration,analysisDir:dir,scope:options.scope,minutes:options.minutes,message:(options.scope==='sample'?'Provklippning av högst tre klipp är sparad. Resten är orört. ':options.scope==='sample10'?'Provklippning av högst tio klipp är sparad. Resten är orört. ':'Första AI-klippningen är sparad. ')+ ' Bedömningen bygger på '+options.samples+' bildprov per klipp, inte hela filmen. Granska resultatet och finputsa vid behov. Hela klippningen kan ångras i ett steg.'});
+  const next=await apply({revision:initial.revision,aiEvidence:evidence.map(e=>({id:e.clipId,reason:(e.analysis.reason.slice(0,2000)+(globalPlan?"\nHelhetsurval: "+globalPlan.reasons.get(e.clipId):"" )).slice(0,4000),observations:e.analysis.observations.slice(0,4000)})),targetSeconds:policy.targetSeconds,batch:batch.length?batch:[{id:clips[0].id,from:clips[0].from,to:clips[0].to,omit:false}]});
+  await update({state:'ready',phase:'review',globalPlan:globalPlan?{summary:globalPlan.report.summary,groups:globalPlan.report.groups,candidates:globalPlan.report.candidates,selected:globalPlan.report.selected,basis:globalPlan.report.basis}:null,revision:next.revision,duration:next.duration,analysisDir:dir,scope:options.scope,minutes:options.minutes,message:(options.scope==='sample'?'Provklippning av högst tre klipp är sparad. Resten är orört. ':options.scope==='sample10'?'Provklippning av högst tio klipp är sparad. Resten är orört. ':'AI-klippningen med helhetsurval är sparad. ')+ ' Bedömningen bygger på '+options.samples+' bildprov per klipp, inte hela filmen. Granska resultatet och finputsa vid behov. Hela klippningen kan ångras i ett steg.'});
  }
- function timed(value){if(value.state!=='running')return value;const elapsedSeconds=Math.max(0,(Date.now()-value.startedAt)/1000);return {...value,elapsedSeconds,remainingSeconds:value.done>=2?Math.ceil(elapsedSeconds/value.done*Math.max(0,value.total-value.done)):null};}
+ function timed(value){if(value.state!=='running')return value;const elapsedSeconds=Math.max(0,(Date.now()-value.startedAt)/1000);return {...value,elapsedSeconds,remainingSeconds:value.phase==='analysis'&&value.done>=2?Math.ceil(elapsedSeconds/value.done*Math.max(0,value.total-value.done)):null};}
  async function status(){if(current)return timed(current);let saved;try{saved=JSON.parse(await fs.readFile(statusFile,'utf8'));}catch(e){if(e.code==='ENOENT')return {state:'idle'};throw e;}return saved.state==='running'?{...saved,state:'failed',message:'Analysen avbröts när programmet stängdes. Ingen automatisk fortsättning har gjorts. Kontrollera tidslinjens sparade version innan nytt försök.'}:saved;}
  async function start(revision,options={minutes:60,scope:'sample'}){options={...options,samples:options.samples??3};if(![3,10].includes(options.samples))throw Error('Välj 3 eller 10 bildprov per klipp.');if(!Number.isFinite(options.minutes)||options.minutes<1||options.minutes>600||!['sample','sample10','all'].includes(options.scope))throw Error('Ange 1–600 minuter och välj prov eller hela tidslinjen.');if(busy)throw Error('AI arbetar redan med projektet.');busy=true;cancelled=false;hooks.busy?.(1);try{
   const initial=await readState();if(initial.revision!==revision)throw Error('Tidslinjen har ändrats. Ladda om innan AI-klippningen startas.');if(!initial.clips.some(c=>!c.omit))throw Error('Ladda in minst ett aktivt klipp först.');

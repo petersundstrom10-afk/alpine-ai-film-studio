@@ -1,3 +1,4 @@
+const globalReply=require('./mock-global-model.cjs');
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{Readable}=require('node:stream');
 (async()=>{const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'ai-import-test-'));try{
  const root=tmp+'/app';await fs.mkdir(root);const first=tmp+'/Original.mov',added=tmp+'/Tillagd film.mp4';await fs.writeFile(first,'FIRST');await fs.writeFile(added,'ADDED');
@@ -7,7 +8,7 @@ const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:pa
  const media=await projects.create({name:'Media',files:[added],minutes:60,instructions:''},{prepareOnly:true});await timeline.importMedia(media,0);
  async function state(){let s;await timeline.handle({method:'GET'},(code,data)=>s=data,'/tidslinje/data');return s;}
  async function undo(){const s=await state();await timeline.handle(Object.assign(Readable.from([JSON.stringify({revision:s.revision,history:'undo'})]),{method:'PUT',headers:{host:'x',origin:'http://x'}}),(code)=>assert.equal(code,200),'/tidslinje/data');}
- const seen=[],hooks={extract:async(file,time,out)=>{seen.push(file);await fs.writeFile(out,Buffer.from([255,216,255,217]));},model:async(prompt,images)=>{assert.equal(images.length,3);assert.match(prompt,/Musik och GPS/);return {score:.8,keep:true,from:0,to:40,observations:'Synthetic mock only',reason:'Synthetic landscape priority',imageIndices:[0,1,2]};}};
+ const seen=[],hooks={extract:async(file,time,out)=>{seen.push(file);await fs.writeFile(out,Buffer.from([255,216,255,217]));},model:async(prompt,images)=>{if(!images.length)return globalReply(prompt);assert.equal(images.length,3);assert.match(prompt,/Musik och GPS/);return {score:.8,keep:true,from:0,to:40,observations:'Synthetic mock only',reason:'Synthetic landscape priority',imageIndices:[0,1,2]};}};
  const editor=require('./dialog.cjs').createAutoEditor(dir,root,timeline,hooks);
  await editor.start(1,{minutes:1,scope:'sample'});await editor.finished();assert.equal((await editor.status()).state,'ready');
  let s=await state();assert.equal(s.clips[3].from,0);assert.equal(s.clips[3].to,50);assert.equal(s.clips[3].omit,false);assert.equal(s.duration,110);assert.ok(seen.includes(await fs.realpath(added)));
