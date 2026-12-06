@@ -52,7 +52,7 @@ module.exports=function createAutoEditor(root,codeRoot,timeline,hooks={}){
   for(const [file,before] of sourceStats){const now=await fs.stat(file);if(now.size!==before.size||now.mtimeMs!==before.mtimeMs)throw Error('En källfilm har ändrats under analysen.');}
   check();await update({phase:'applying'});
 
-  const next=await apply({revision:initial.revision,batch:batch.length?batch:[{id:clips[0].id,from:clips[0].from,to:clips[0].to,omit:false}]});
+  const next=await apply({revision:initial.revision,aiEvidence:evidence.map(e=>({id:e.clipId,reason:e.analysis.reason.slice(0,4000),observations:e.analysis.observations.slice(0,4000)})),targetSeconds:policy.targetSeconds,batch:batch.length?batch:[{id:clips[0].id,from:clips[0].from,to:clips[0].to,omit:false}]});
   await update({state:'ready',phase:'review',revision:next.revision,duration:next.duration,analysisDir:dir,scope:options.scope,minutes:options.minutes,message:(options.scope==='sample'?'Provklippning av högst tre klipp är sparad. Resten är orört. ':'Första AI-klippningen är sparad. ')+ ' Bedömningen bygger på tre bildprov per klipp, inte hela filmen. Granska resultatet och finputsa vid behov. Hela klippningen kan ångras i ett steg.'});
  }
  async function status(){if(current)return current;let saved;try{saved=JSON.parse(await fs.readFile(statusFile,'utf8'));}catch(e){if(e.code==='ENOENT')return {state:'idle'};throw e;}return saved.state==='running'?{...saved,state:'failed',message:'Analysen avbröts när programmet stängdes. Ingen automatisk fortsättning har gjorts. Kontrollera tidslinjens sparade version innan nytt försök.'}:saved;}

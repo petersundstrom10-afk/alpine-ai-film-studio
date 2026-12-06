@@ -9,3 +9,5 @@ Validation: 15 automated suites (ai-ui, auto-editor, ai-imports, media-ui, proje
 User supplied successful normal-Mac Codex text connection output. Agent-host live CLI smoke failed during initialization due to restricted filesystem/app-server access. Actual image-model integration and real-world cut quality are NOT independently verified. This is intentionally released as a three-clip trial to verify that final integration in the normal app, not as a completed full-film AI editor. No automatic installation or model execution on the user's Mac.
 
 The auto-editor source is embedded inside dialog.cjs to remain compatible with the original nine-file OTA allowlist. Signed installation and rollback checked using the original 0.5.0 updater with local package transport before publication. No private media, project data, user directives or signing key are included in publication.
+
+Published and read back: main commit 51ae5c0af423588dbf2ff0948337a49c80a4509a, OTA 0.5.9 release 10. Manifest and all nine runtime assets compared byte-for-byte to signed local package. Previous versions retained. No user app installation changed.

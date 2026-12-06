@@ -21,7 +21,13 @@ module.exports = function timeline(root, codeRoot=root) {
     if (visible.length !== film.plan.length || visible.some((clip,i) =>
         clip.start !== film.plan[i].start || clip.end !== film.plan[i].end ||
         clip.timeline !== film.plan[i].filmTime)) throw new Error('Klippplanen och klippgranskningen behöver synkas.');
-    return {film,visible,...saved};
+    const data={film,visible,...saved};
+    // Recover exact before/after ranges only when an older AI result still matches.
+    if(!data.aiReview){try{const ai=await read(path.join(root,'auto-edit.json'));if(ai.state==='ready'&&ai.revision===saved.revision&&saved.undo?.length&&Array.isArray(ai.assessments)){
+     const before=compile({...data,...saved.undo.at(-1)}).clips,after=compile(data).clips;
+     data.aiReview={revision:ai.revision,targetSeconds:ai.minutes?ai.minutes*60:ai.targetSeconds,records:ai.assessments.flatMap(a=>{const b=before.find(c=>c.id===a.clipId),c=after.find(c=>c.id===a.clipId);return b&&c?[{sourceId:c.sourceId,mediaIndex:c.mediaIndex,sourceKey:c.sourceKey,first:b.from,last:b.to,from:c.from,to:c.to,omit:c.omit,reason:a.reason||'',observations:a.observations||''}]:[];})};
+    }}catch(e){if(e.code!=='ENOENT'&&!(e instanceof SyntaxError))throw e;}}
+    return data;
   }
 
   function entries({visible,order,pieces={},imports}) {
@@ -114,7 +120,7 @@ module.exports = function timeline(root, codeRoot=root) {
       if (state.revision!==input.revision) {
         throw Object.assign(new Error('Tidslinjen har ändrats. Ladda om sidan innan du sparar.'),{status:409});
       }
-      const checkpoint = () => JSON.parse(JSON.stringify({edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports}));
+      const checkpoint = () => JSON.parse(JSON.stringify({edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,aiReview:state.aiReview}));
       const previous = checkpoint();
       state.undo ??= [];
       state.redo ??= [];
@@ -128,7 +134,7 @@ module.exports = function timeline(root, codeRoot=root) {
         if (destination.length>50) destination.shift();
         state.edits=restored.edits;
         state.order=restored.order;
-        state.pieces=restored.pieces;state.imports=restored.imports;
+        state.pieces=restored.pieces;state.imports=restored.imports;state.aiReview=restored.aiReview;
       } else {
       if(input.mediaImport){
        const inventory=await sources(state),known=new Set(inventory.map(c=>c.file));
@@ -150,7 +156,17 @@ module.exports = function timeline(root, codeRoot=root) {
       const input=change;
       const current=describe(state).clips.find(clip=>clip.id===input.id);
       if (!current) throw Object.assign(new Error('Klippet finns inte.'),{status:400});
-      if (input.move !== undefined) {
+      if(input.reviewRange!==undefined){
+        const r=input.reviewRange,from=Math.round(r?.from*25)/25,to=Math.round(r?.to*25)/25;
+        if(!r||!Number.isFinite(r.from)||!Number.isFinite(r.to)||from<current.first||to>current.last||to-from<.0399||typeof r.keep!=='boolean')throw Object.assign(Error('Ogiltigt granskningsintervall.'),{status:400});
+        const points=[...new Set([current.first,current.last,current.from,current.to,from,to])].sort((a,b)=>a-b),order=entries(state).map(e=>e.id),ids=[];let nextId=Math.min(0,...order)-1;
+        state.pieces??={};
+        for(let i=1;i<points.length;i++){const first=points[i-1],last=points[i],mid=(first+last)/2;if(last-first<.001)continue;const id=ids.length?nextId--:current.id;ids.push(id);
+          const keep=mid>=from&&mid<to?r.keep:!current.omit&&mid>=current.from&&mid<current.to;
+          state.pieces[id]={sourceId:current.sourceId,first,last};state.edits[id]={from:first,to:last,omit:!keep};
+        }
+        order.splice(order.indexOf(current.id),1,...ids);state.order=order;
+      } else if (input.move !== undefined) {
         const order=entries(state).map(item=>item.id);
         const from=order.indexOf(input.id);
         const before=input.move===null ? order.length : order.indexOf(input.move);
@@ -187,6 +203,13 @@ module.exports = function timeline(root, codeRoot=root) {
       }
       }
       }
+      if(input.aiEvidence!==undefined){
+        const evidence=input.aiEvidence;
+        if(!Array.isArray(evidence)||evidence.length>400||!Number.isFinite(input.targetSeconds)||input.targetSeconds<=0||input.targetSeconds>36000)throw Object.assign(Error('Ogiltigt AI-underlag.'),{status:400});
+        const before=compile({...state,...previous}).clips,after=compile(state).clips;
+        const records=evidence.map(e=>{const b=before.find(c=>c.id===e.id),c=after.find(c=>c.id===e.id);if(!b||!c||b.omit||typeof e.reason!=='string'||typeof e.observations!=='string'||e.reason.length>4000||e.observations.length>4000)throw Object.assign(Error('Ogiltig AI-motivering.'),{status:400});return {sourceId:c.sourceId,mediaIndex:c.mediaIndex,sourceKey:c.sourceKey,first:b.from,last:b.to,from:c.from,to:c.to,omit:c.omit,reason:e.reason,observations:e.observations};});
+        state.aiReview={revision:state.revision+1,targetSeconds:input.targetSeconds,records};
+      }
       state.undo.push(previous);
       if (state.undo.length>50) state.undo.shift();
       state.redo=[];
@@ -194,7 +217,7 @@ module.exports = function timeline(root, codeRoot=root) {
       const next = describe(state);
       if (!next.duration) throw Object.assign(new Error('Behåll minst ett klipp.'),{status:400});
       state.revision++;
-      await fs.writeFile(pending,JSON.stringify({revision:state.revision,edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,undo:state.undo,redo:state.redo}),{flag:'wx'});
+      await fs.writeFile(pending,JSON.stringify({revision:state.revision,edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,aiReview:state.aiReview,undo:state.undo,redo:state.redo}),{flag:'wx'});
       await fs.rename(pending,editFile);
       return {...next,revision:state.revision};
     } finally {
@@ -219,6 +242,7 @@ module.exports = function timeline(root, codeRoot=root) {
       try{await fs.writeFile(pending,JSON.stringify(value),{flag:'wx'});await fs.rename(pending,file);}finally{await fs.rm(pending,{force:true});}
       return send(200,value);
     }
+    if(route==='/tidslinje/farg'&&req.method==='GET'){const data=await load();return send(200,{revision:data.revision,...colorReview(compile(data).clips,data.aiReview)});}
     if (route!=='/tidslinje/data') return send(404,{error:'Sidan hittades inte.'});
     if (req.method==='GET') return send(200,describe(await load()));
     if (req.method!=='PUT') return send(405,{error:'Metoden stöds inte.'});
@@ -363,3 +387,30 @@ module.exports.projects=function(root,{probe,chooseFolder,chooseFiles}={}){
  }
  return {resolve,list,create,manage,handle};
 };
+
+const colorReview=(function(){const module={exports:{}};
+'use strict';
+// Pure interval comparison; no inference from filenames or missing AI evidence.
+module.exports=function colorReview(clips,review){
+ const records=review?.records||[],segments=[];
+ const metrics={raw:0,current:0,analyzed:0,aiKept:0,aiOmitted:0,restored:0,removed:0,unassessed:0};
+ for(const c of clips){
+  const refs=records.filter(r=>r.sourceId===c.sourceId&&r.mediaIndex===c.mediaIndex&&r.sourceKey===c.sourceKey);
+  const points=[c.first,c.last,c.from,c.to];for(const r of refs)points.push(r.first,r.last,r.from,r.to);
+  const bounds=[...new Set(points.map(x=>Math.round(x*25)/25).filter(x=>x>=c.first&&x<=c.last))].sort((a,b)=>a-b);
+  for(let i=1;i<bounds.length;i++){
+   const from=bounds[i-1],to=bounds[i],mid=(from+to)/2,len=to-from;if(len<.001)continue;
+   const r=refs.find(r=>mid>=r.first&&mid<r.last),kept=!c.omit&&mid>=c.from&&mid<c.to;
+   const aiKept=r?!r.omit&&mid>=r.from&&mid<r.to:null;
+   const color=r?(kept!==aiKept?'manual':aiKept?'kept':'omitted'):'unknown';
+   const label=color==='manual'?(kept?'Du har återställt':'Du har valt bort'):color==='kept'?'AI behöll':color==='omitted'?'AI valde bort':'Ej bedömt i senaste AI-körningen';
+   segments.push({id:c.id,sourceId:c.sourceId,mediaIndex:c.mediaIndex,sourceKey:c.sourceKey,sourceStart:c.sourceStart,from,to,time:metrics.raw,kept,aiKept,color,label,reason:r?.reason||'',observations:r?.observations||'',scene:c.scene||''});
+   metrics.raw+=len;if(kept)metrics.current+=len;
+   if(r){metrics.analyzed+=len;metrics[aiKept?'aiKept':'aiOmitted']+=len;if(kept&&!aiKept)metrics.restored+=len;if(!kept&&aiKept)metrics.removed+=len;}else metrics.unassessed+=len;
+  }
+ }
+ for(const key of Object.keys(metrics))metrics[key]=Math.round(metrics[key]*25)/25;
+ return {segments,metrics,targetSeconds:review?.targetSeconds??null,aiRevision:review?.revision??null};
+};
+
+return module.exports;})();
