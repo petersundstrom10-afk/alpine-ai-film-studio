@@ -109,3 +109,10 @@ async function restartUpdatedApp(){
  for(let attempt=0;attempt<30;attempt++){await new Promise(resolve=>setTimeout(resolve,1000));try{const info=await api.request('/uppdateringar/status');if(!info.restartRequired){location.reload();return;}}catch{}}
  $('updateStatus').textContent='Omstarten tar längre tid än väntat. Öppna programmet igen med din vanliga ikon.';
 }
+
+
+$('openSettings').onclick=()=>$('settingsDialog').showModal();
+$('closeSettings').onclick=()=>$('settingsDialog').close();
+$('applyProposal').onclick=()=>{if(busy)return;$('question').value='verkställ';$('chat').requestSubmit();};
+$('cancelProposal').onclick=()=>{if(busy)return;$('question').value='avbryt';$('chat').requestSubmit();};
+
