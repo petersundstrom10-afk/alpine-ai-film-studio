@@ -46,7 +46,16 @@ $('chat').onsubmit=async e=>{e.preventDefault();if(busy)return;const text=$('que
 $('saveInstructions').onclick=()=>run(async()=>{await api.saveInstructions($('instructions').value);$('instructions').value=api.instructions;});
 $('library').onclick=e=>{const b=e.target.closest('[data-select]');if(!b||busy)return;api.select(Number(b.dataset.select));head=chosen().time;render();seekVideo();};
 $('undo').onclick=()=>run(()=>api.history('undo'));$('redo').onclick=()=>run(()=>api.history('redo'));$('remove').onclick=()=>{const c=chosen();if(c)run(()=>api.omit(c.id,!c.omit));};$('split').onclick=()=>{if(chosen())run(()=>api.split(chosen().id,head));};
-$('zoom').oninput=()=>{scale=Math.exp(-4+$('zoom').value/100*9);render();};$('fit').onclick=()=>{scale=Math.max(.005,($('scroll').clientWidth-50)/Math.max(1,api.state?.duration||1));$('zoom').value=Math.max(0,Math.min(100,(Math.log(scale)+4)/9*100));$('scroll').scrollLeft=0;render();};$('scroll').onscroll=ruler;
+let viewTimer,viewQueue=Promise.resolve();
+function viewValue(){return {scale,head,left:$('scroll').scrollLeft/scale};}
+function saveView(){clearTimeout(viewTimer);viewTimer=setTimeout(()=>{const value=viewValue();viewQueue=viewQueue.then(()=>api.request('/tidslinje/vy',{method:'PUT',body:value})).catch(()=>say('Zoominställningen kunde inte sparas.'));},200);}
+function zoomValue(){$('zoom').value=Math.max(0,Math.min(100,(Math.log(scale)+4)/9*100));}
+function findPlayhead(){const sc=$('scroll');sc.scrollLeft=Math.max(0,head*scale-sc.clientWidth/2);ruler();saveView();}
+$('findHead').onclick=findPlayhead;
+$('zoom').oninput=()=>{const sc=$('scroll'),offset=head*scale-sc.scrollLeft;const anchor=offset>=0&&offset<=sc.clientWidth?offset:sc.clientWidth/2;scale=Math.exp(-4+$('zoom').value/100*9);render();sc.scrollLeft=Math.max(0,head*scale-anchor);ruler();saveView();};
+$('fit').onclick=()=>{scale=Math.max(.005,($('scroll').clientWidth-50)/Math.max(1,api.state?.duration||1));zoomValue();render();$('scroll').scrollLeft=0;ruler();saveView();};
+$('scroll').onscroll=()=>{ruler();saveView();};
+window.addEventListener('pagehide',()=>{if(api.state)fetch(api.base+'/tidslinje/vy',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(viewValue()),keepalive:true}).catch(()=>{});});
 const pointerTime=e=>(e.clientX-$('scroll').getBoundingClientRect().left+$('scroll').scrollLeft)/scale;
 
 function scrubTo(e){head=Math.max(0,Math.min(api.state.duration,pointerTime(e)-(scrub?.offset||0)));paintHead();seekVideo();}
@@ -78,7 +87,7 @@ window.addEventListener('pointerup',e=>{if(scrub){if(e.pointerId===scrub.pointer
 window.addEventListener('pointercancel',e=>{finishScrub(e);drag=null;render();});window.addEventListener('blur',()=>{finishScrub();if(drag){drag=null;render();}});
 $('videoLane').onkeydown=e=>{const node=e.target.closest('[data-id]');if(node&&(e.key==='Enter'||e.key===' ')){e.preventDefault();api.select(Number(node.dataset.id));render();}};
 $('exportLink').href=api.base+'/export';$('reviewLink').href=api.base+'/granskning';
-(async()=>{if(location.protocol==='file:'){say('Den här vyn ska öppnas via Bra Grus-servern. Den är inte en fristående HTML-fil.');return;}try{await api.refresh();render();$('fit').click();await refreshPreview();}catch(e){say(e.message);}try{$('instructions').value=await api.readInstructions();$('saveInstructions').disabled=false;}catch(e){say(e.message);}try{showMessages(await api.messages());}catch(e){say(e.message);}})();
+(async()=>{if(location.protocol==='file:'){say('Den här vyn ska öppnas via Bra Grus-servern. Den är inte en fristående HTML-fil.');return;}try{await api.refresh();let saved;try{saved=await api.request('/tidslinje/vy');}catch{}if(saved&&Number.isFinite(saved.scale)&&saved.scale>=.0001&&saved.scale<=150){scale=saved.scale;head=Math.max(0,Math.min(saved.head||0,api.state.duration));zoomValue();render();$('scroll').scrollLeft=Math.max(0,(saved.left||0)*scale);ruler();}else{render();$('fit').click();}await refreshPreview();}catch(e){say(e.message);}try{$('instructions').value=await api.readInstructions();$('saveInstructions').disabled=false;}catch(e){say(e.message);}try{showMessages(await api.messages());}catch(e){say(e.message);}})();
 setInterval(async()=>{if(busy||drag||scrub||!api.state||document.hidden)return;try{const old=api.state.revision;await api.refresh();if(old!==api.state.revision)render();await refreshPreview();await refreshExport();}catch{}},2500);
 
 async function refreshExport(){try{const item=await api.request('/tidslinje/export');exportState=item.state;const version=item.revision===undefined?'':' · klippning '+item.revision;const labels={idle:'Ingen tidslinjeexport startad.',encoding:'Exporterar '+item.done+' av '+item.total+' klipp'+version,assembling:'Sätter ihop slutfilmen'+version,ready:'Filmen är klar'+version+': '+item.output,failed:'Exporten misslyckades'+version+'. '+(item.error||'Loggen finns i '+item.run+'/render.log')};$('exportNotice').textContent=labels[item.state]||'Okänd exportstatus';controls();}catch(e){$('exportNotice').textContent=e.message;}}
