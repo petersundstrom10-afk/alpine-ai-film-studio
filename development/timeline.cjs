@@ -321,26 +321,26 @@ module.exports.projects=function(root,{probe,chooseFolder,chooseFiles}={}){
   if(!input||typeof input.name!=='string'||!input.name.trim()||input.name.length>100||/[\x00-\x1f]/.test(input.name)||(typeof input.source!=='string'&&!Array.isArray(input.files))||typeof input.instructions!=='string'||input.instructions.length>7800||!Number.isFinite(input.minutes)||input.minutes<1||input.minutes>600)throw Error('Ange projektnamn, källmapp, önskad längd (1–600 minuter) och klippdirektiv.');
   importing=true;
   try{
-   const explicit=input.files!==undefined,app=await fs.realpath(root);let source='';const files=[];
+   const explicit=input.files!==undefined,app=await fs.realpath(root);let source='';const files=[],skipped=[];const skip=(file,reason)=>skipped.push({file,reason});
    if(explicit){
     if(!Array.isArray(input.files)||!input.files.length||input.files.length>10000||input.files.some(f=>typeof f!=='string'||!path.isAbsolute(f)))throw Error('Välj en eller flera filmfiler.');
-    for(const selected of input.files){const file=await fs.realpath(selected);if(!/\.(mp4|mov|m4v)$/i.test(file)||!(await fs.stat(file)).isFile())throw Error('Välj MP4-, MOV- eller M4V-filer.');if(!files.includes(file))files.push(file);}
-    source=path.dirname(files[0]);
+    for(const selected of input.files){try{const file=await fs.realpath(selected);if(!/\.(mp4|mov|m4v)$/i.test(file)||!(await fs.stat(file)).isFile()){skip(selected,'Filtypen stöds inte.');continue;}if(!files.includes(file))files.push(file);}catch(e){if(!['ENOENT','EACCES','EPERM','ELOOP'].includes(e.code))throw e;skip(selected,'Filen saknas eller går inte att läsa.');}}
+    source=path.dirname(files[0]||input.files[0]);
    }else{
     source=await fs.realpath(input.source);if(source===app||source.startsWith(app+path.sep))throw Error('Välj en filmmapp utanför programmappen, eller välj enskilda filmer med Välj filmfiler.');
     if(!(await fs.stat(source)).isDirectory())throw Error('Välj en mapp med filmer eller använd Välj filmfiler.');
    }
-   async function walk(dir){for(const e of await fs.readdir(dir,{withFileTypes:true})){
+   async function walk(dir){let entries;try{entries=await fs.readdir(dir,{withFileTypes:true});}catch(e){if(dir===source||!['ENOENT','EACCES','EPERM'].includes(e.code))throw e;skip(dir,'Undermappen går inte att läsa.');return;}for(const e of entries){
     if(e.name.startsWith('.'))continue;
     const file=path.join(dir,e.name);if(file===app)continue;
     if(e.isDirectory())await walk(file);else if(e.isFile()&&/\.(mp4|mov|m4v)$/i.test(e.name)){files.push(file);if(files.length>10000)throw Error('Välj en mindre filmmapp (högst 10 000 filer).');}
    }}
-   if(!explicit)await walk(source);files.sort();if(!files.length)throw Error('Mappen innehåller inga MP4-, MOV- eller M4V-filer.');
+   if(!explicit)await walk(source);files.sort();if(!files.length)throw Error('Inga läsbara filmfiler hittades. '+skipped.length+' filer eller mappar hoppades över. Inget har ändrats.');
    const clips=[],plan=[],review=[];let time=0;
    for(const file of files){
-    const data=await probe(file),video=data.streams?.find(s=>s.codec_type==='video'&&!s.disposition?.attached_pic);
-    const duration=Math.floor(Number(video?.duration||data.format?.duration)*25)/25;
-    if(!video||!Number.isFinite(duration)||duration<.2||!video.width||!video.height)throw Error('Kunde inte läsa videon: '+path.basename(file)+'. Inget projekt har skapats.');
+    let data;try{await fs.access(file,fs.constants.R_OK);data=await probe(file);}catch(e){if(e.code==='ENOENT'&&e.syscall?.startsWith('spawn'))throw Error('Videoverktyget ffprobe saknas.');skip(file,'Filen saknas, är oläsbar eller kunde inte analyseras.');continue;}const video=data?.streams?.find(s=>s.codec_type==='video'&&!s.disposition?.attached_pic);
+    const duration=Math.floor(Number(video?.duration||data?.format?.duration)*25)/25;
+    if(!video||!Number.isFinite(duration)||duration<.2||!video.width||!video.height){skip(file,'Ingen läsbar video med giltig längd.');continue;}
     const index=clips.length;clips.push({file,duration,video,audio:data.streams.some(s=>s.codec_type==='audio')});
     for(let start=0;start<duration;){
      let end=Math.min(duration,start+50);if(duration-end<.2)end=duration;
@@ -351,10 +351,11 @@ module.exports.projects=function(root,{probe,chooseFolder,chooseFiles}={}){
      if(plan.length>20000)throw Error('För mycket material i ett projekt. Välj en mindre mapp.');
     }
    }
-   if(prepareOnly)return {clips,plan,review};
+   if(!clips.length)throw Error('Inga läsbara filmfiler hittades. '+skipped.length+' filer hoppades över. Inget har ändrats.');
+   if(prepareOnly)return {clips,plan,review,skipped};
    await fs.mkdir(home,{recursive:true});
    const id=randomUUID(),staging=path.join(home,'.import-'+id),dir=path.join(home,id),run=path.join(staging,'tmp','alperna-app-run');
-   const meta={schema:1,id,name:input.name.trim(),created:new Date().toISOString(),source,minutes:input.minutes,files:clips.length,duration:time};
+   const meta={schema:1,id,name:input.name.trim(),created:new Date().toISOString(),source,minutes:input.minutes,files:clips.length,duration:time,skipped};
    await fs.mkdir(run,{recursive:true});await fs.mkdir(path.join(staging,'alperna-engine'));
    const write=(name,value)=>fs.writeFile(path.join(staging,name),JSON.stringify(value),{flag:'wx',mode:0o600});
    await write('alperna-engine/clips.json',clips);await write('review-project.json',{clips:review});
@@ -381,7 +382,7 @@ module.exports.projects=function(root,{probe,chooseFolder,chooseFiles}={}){
    }
    if(!['/projekt','/projekt/spara','/projekt/radera','/projekt/aterstall','/projekt/media'].includes(route))return send(404,{error:'Sidan hittades inte.'});
    req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(body.length>2000000)return send(413,{error:'För stor begäran.'});}
-   if(route==='/projekt/media'){const input=JSON.parse(body),dir=await resolve(input.id);if(!Number.isInteger(input.revision))throw Error('Ogiltig projektversion.');const media=await create({name:'Mediaimport',source:input.source,files:input.files,minutes:1,instructions:''},{prepareOnly:true});return send(200,await module.exports(dir).importMedia(media,input.revision));}
+   if(route==='/projekt/media'){const input=JSON.parse(body),dir=await resolve(input.id);if(!Number.isInteger(input.revision))throw Error('Ogiltig projektversion.');const media=await create({name:'Mediaimport',source:input.source,files:input.files,minutes:1,instructions:''},{prepareOnly:true});const result=await module.exports(dir).importMedia(media,input.revision);return send(200,{...result,skipped:media.skipped});}
    if(route!=='/projekt')return send(200,await manage(route.split('/').at(-1),JSON.parse(body)));
    return send(201,await create(JSON.parse(body)));
   }catch(e){return send(e.status||400,{error:e.message});}
