@@ -9,6 +9,7 @@ vm.runInContext("let busy=false,projectBusy=false,autoEditBusy=false,aiStartErro
  $('instructions').value='Private fixture rules';$('aiMinutes').value='2';$('aiScope').value='sample';
  await $('startAiCut').onclick();const start=calls.find(c=>c.options?.method==='POST');
  assert.equal(start.route,'/dialog/autoklipp');assert.equal(start.options.body.revision,12);assert.equal(start.options.body.minutes,2);assert.equal(start.options.body.scope,'sample');assert.ok(calls.some(c=>c.instructions==='Private fixture rules'));
+ $('aiScope').value='sample10';await $('startAiCut').onclick();assert.equal(calls.filter(c=>c.options?.method==='POST').at(-1).options.body.scope,'sample10');
  fail=true;await $('startAiCut').onclick();fail=false;await vm.runInContext('refreshAutoEdit()',ctx);assert.equal($('autoEditStatus').textContent,'Testfel vid AI-start');
  $('aiMinutes').value='0';const before=calls.length;await $('startAiCut').onclick();assert.equal(calls.length,before);assert.match($('autoEditStatus').textContent,/1 och 600/);
  const html=fs.readFileSync(__dirname+'/timeline.html','utf8');assert.match(html,/Starta AI-redigering/);assert.match(html,/id="aiMinutes"[^>]*value="60"/);assert.ok(!html.includes('<option value="all">'));
