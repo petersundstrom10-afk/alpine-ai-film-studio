@@ -9,3 +9,5 @@ Native picker: Peter's screenshot shows the standalone JXA picker open in normal
 Signed OTA installation and rollback are tested separately against the original 0.5.0 updater with local package transport before publication. No auto-install on the user's Mac.
 
 This release does not add automatic visual editing, effects or color-project functionality.
+
+Publication verified: 0.5.8 / release 9 on main at a34cec457112247d3039129a1efafc185db223d1. Manifest and all nine runtime assets read back from GitHub main and compared byte-for-byte with the signed local package. Previous versions retained. User installation not modified.

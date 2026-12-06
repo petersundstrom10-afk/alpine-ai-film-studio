@@ -30,6 +30,12 @@ try{
  const timelinePath='/p/'+a.id+'/tidslinje/data';
  const mutate=async input=>{const before=JSON.parse((await call(timelinePath)).text);const r=await call(timelinePath,{...input,revision:before.revision},undefined,'PUT');assert.equal(r.status,200,r.text);return JSON.parse(r.text);};
  await mutate({id:0,split:4});await mutate({id:-1,move:0});
+ const aiPath='/p/'+a.id+'/dialog/autoklipp';
+ assert.equal(JSON.parse((await call(aiPath)).text).state,'idle');
+ assert.equal((await call(aiPath,{revision:0,minutes:0,scope:'sample'})).status,409);
+ assert.equal((await call(aiPath,{revision:0,minutes:2,scope:'sample'},'http://foreign')).status,403);
+ assert.equal(JSON.parse((await call('/p/'+b.id+'/dialog/autoklipp')).text).state,'idle');
+ console.log('PASS AI HTTP endpoint wiring, target validation, origin protection and project isolation. No model called.');
  const before=JSON.parse((await call(timelinePath)).text),base=path.join(root,'Projekt',a.id),editPath=base+'/tmp/alperna-app-run/timeline-edits.json';
  const originals=await Promise.all(['alperna-engine/clips.json','tmp/alperna-app-run/filmplan.json','review-project.json'].map(f=>fs.readFile(base+'/'+f,'utf8')));
  const timeline=require('./timeline.cjs')(base);

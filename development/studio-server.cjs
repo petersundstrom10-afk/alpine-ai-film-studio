@@ -4,9 +4,9 @@
   const telemetry = require('./telemetri.cjs');
   const {randomUUID} = require('node:crypto'), {pathToFileURL} = require('node:url');
   const run = promisify(execFile), root = __dirname, volume = path.dirname(root);
-  let activeMutations=0,projectOperation=false;
+  let activeMutations=0,projectOperation=false,activeAutoEdits=0;
   const updates=require('./updates.cjs')(root,{isBusy:async()=>{
-    if(activeMutations||job?.busy)return true;
+    if(activeMutations||activeAutoEdits||job?.busy)return true;
     // Detached renderers can outlive the app window. Do not replace their code.
     const processes=await run('/bin/ps',['-axo','command='],{maxBuffer:4e6});
     return processes.stdout.split('\n').some(line=>line.includes(path.join(root,'alperna-engine','render-from-app.py')));
@@ -404,7 +404,7 @@
   function context(id){
     if(!contexts.has(id))contexts.set(id,(async()=>{
       const dataRoot=await projects.resolve(id),timeline=require('./timeline.cjs')(dataRoot,root);
-      return {timeline,exportTimeline:require('./export-timeline.cjs')(dataRoot,timeline,root),previewFilm:require('./preview-film.cjs')(dataRoot,timeline,root),dialog:require('./dialog.cjs')(dataRoot,root),registerFile:path.join(dataRoot,'redigeringsregister.txt')};
+      return {autoEditor:require('./dialog.cjs').createAutoEditor(dataRoot,root,timeline,{busy:delta=>{activeAutoEdits+=delta;}}),timeline,exportTimeline:require('./export-timeline.cjs')(dataRoot,timeline,root),previewFilm:require('./preview-film.cjs')(dataRoot,timeline,root),dialog:require('./dialog.cjs')(dataRoot,root),registerFile:path.join(dataRoot,'redigeringsregister.txt')};
     })().catch(e=>{contexts.delete(id);throw e;}));
     return contexts.get(id);
   }
@@ -434,13 +434,14 @@
       }
       if(req.url===`/${key}/projekt`||req.url.startsWith(`/${key}/projekt/`)){
         const route=req.url.slice(key.length+1),exclusive=['/projekt/spara','/projekt/radera','/projekt/aterstall','/projekt/media'].includes(route)&&req.method==='POST';
-        if(exclusive&&(activeMutations>1||job?.busy))return send(409,{error:'Vänta tills pågående redigering eller arbete är klart och försök igen.'});
+        if(exclusive&&(activeMutations>1||activeAutoEdits||job?.busy))return send(409,{error:'Vänta tills pågående redigering eller arbete är klart och försök igen.'});
         if(exclusive)projectOperation=true;
         try{return await projects.handle(req,send,route);}finally{if(exclusive)projectOperation=false;}
       }
       if(req.method==='GET' && req.url===`/${key}`)return send(200,await fs.readFile(path.join(root,'timeline.html'),'utf8'),'text/html');
       await projects.resolve(projectId);
-      const {timeline,exportTimeline,previewFilm,dialog,registerFile}=await context(projectId);
+      const {autoEditor,timeline,exportTimeline,previewFilm,dialog,registerFile}=await context(projectId);
+      if(req.url===`/${key}/dialog/autoklipp`||req.url===`/${key}/dialog/autoklipp/avbryt`)return await autoEditor.handle(req,send,req.url.slice(key.length+1));
       if(projectId!=='legacy'&&['/export','/jobb','/alperna-start','/render-clock','/granskning'].some(route=>req.url.startsWith('/'+key+route)))return send(409,{error:'Äldre verktyg hör till Befintligt projekt. Öppna det via Projekt.'});
       if(req.method==='GET' && req.url===`/${key}`) return send(200,await fs.readFile(path.join(root,'timeline.html'),'utf8'),'text/html');
       if(req.method==='GET' && req.url===`/${key}/export`) return send(200,await fs.readFile(path.join(root,'index.html'),'utf8'),'text/html');
