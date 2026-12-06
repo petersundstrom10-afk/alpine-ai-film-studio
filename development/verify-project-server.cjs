@@ -19,6 +19,14 @@ try{
  assert.equal(JSON.parse((await call('/p/'+b.id+'/tidslinje/data')).text).revision,0);
  assert.equal((await call('/p/'+a.id+'/export')).status,409);
  assert.equal((await call('/p/'+a.id+'/uppdateringar/status')).status,200);
+ assert.equal((await call('/projekt/spara',{id:a.id,revision:1,instructions:'Saved through HTTP'})).status,200);
+ assert.equal((await call('/projekt/radera',{id:a.id})).status,200);
+ assert.notEqual((await call('/p/'+a.id+'/tidslinje/data',{revision:1,id:0,from:1,to:7,omit:false},undefined,'PUT')).status,200);
+ assert.equal((await call('/p/'+a.id)).status,200);
+ assert.equal((await call('/projekt/aterstall',{id:a.id})).status,200);
+ assert.equal(JSON.parse((await call('/p/'+a.id+'/tidslinje/data')).text).revision,1);
+ assert.equal((await call('/projekt/radera',{id:'legacy'})).status,200);assert.equal((await call('')).status,200);assert.equal((await call('/projekt')).status,200);
+ assert.equal((await call('/projekt/aterstall',{id:'legacy'})).status,200);
  console.log('PASS HTTP scoped project create/list, source playback route, independent revisions, legacy tools isolation, update route and origin checks. ffprobe/streaming dependencies mocked.');
  if(process.argv.includes('--serve')){console.log('BROWSER_URL='+url+'/p/'+a.id);console.log('SOURCE='+source);await new Promise(()=>{});}
 }finally{child?.kill();await fs.rm(tmp,{recursive:true,force:true});}

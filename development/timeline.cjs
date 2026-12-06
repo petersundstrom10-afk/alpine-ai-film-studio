@@ -230,22 +230,47 @@ module.exports = function timeline(root, codeRoot=root) {
 module.exports.projects=function(root,{probe,chooseFolder}={}){
  const home=path.join(root,'Projekt');
  const valid=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
- async function resolve(id){
-  if(id==='legacy')return root;
+ async function state(dir){try{return await read(path.join(dir,'project-state.json'));}catch(e){if(e.code==='ENOENT')return {};throw e;}}
+ async function resolve(id,includeArchived=false){
+  if(id==='legacy'){if(!includeArchived&&(await state(root)).archived)throw Error('Projektet ligger bland raderade projekt. Återställ det via Projekt.');return root;}
   if(!valid(id))throw Error('Ogiltigt projekt.');
   const dir=path.join(home,id),real=await fs.realpath(dir);
   if((await fs.lstat(dir)).isSymbolicLink()||real!==path.join(await fs.realpath(home),id))throw Error('Projektmappen får inte vara en länk.');
   const meta=await read(path.join(dir,'project.json'));
   if(meta.id!==id||meta.schema!==1)throw Error('Projektet kunde inte läsas.');
+  if(!includeArchived&&(await state(dir)).archived)throw Error('Projektet ligger bland raderade projekt. Återställ det via Projekt.');
   return dir;
  }
  async function list(){
-  const items=[{id:'legacy',name:'Befintligt projekt'}];
+  const items=[{id:'legacy',name:'Befintligt projekt',...await state(root)}];
   for(const entry of await fs.readdir(home,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e;})){
    if(!entry.isDirectory()||!valid(entry.name))continue;
-   try{const dir=await resolve(entry.name);items.push(await read(path.join(dir,'project.json')));}catch{/* Incomplete imports are not selectable. */}
+   try{const dir=await resolve(entry.name,true);items.push({...await read(path.join(dir,'project.json')),...await state(dir)});}catch{/* Incomplete imports are not selectable. */}
   }
   return items;
+ }
+ async function atomic(file,data){const pending=file+'.'+randomUUID()+'.tmp';try{await fs.writeFile(pending,JSON.stringify(data),{flag:'wx',mode:0o600});await fs.rename(pending,file);}finally{await fs.rm(pending,{force:true});}}
+ let managing=false;
+ async function manage(action,input){
+  if(managing)throw Error('Ett projekt håller redan på att sparas eller ändras.');managing=true;
+  try{
+   if(!input||!['spara','radera','aterstall'].includes(action))throw Error('Ogiltig projektåtgärd.');
+   const dir=await resolve(input.id,action==='aterstall'),prior=await state(dir);
+   if(action==='spara'){
+    const files=['project.json','alperna-engine/clips.json','review-project.json','redigeringsregister.txt','studio-dialog.json','studio-dialog-proposal.json','studio-dialog-undo.json','tmp/alperna-app-run/filmplan.json','tmp/alperna-app-run/timeline-edits.json','tmp/alperna-app-run/timeline-view.json','tmp/alperna-app-run/chapters.json','tmp/alperna-app-run/cues.json'];
+    const contents={};for(const name of files){try{contents[name]=await fs.readFile(path.join(dir,name),'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}}
+    if(!contents['tmp/alperna-app-run/filmplan.json'])throw Error('Projektet har ingen klippplan att spara.');
+    const revision=contents['tmp/alperna-app-run/timeline-edits.json']?JSON.parse(contents['tmp/alperna-app-run/timeline-edits.json']).revision:0;
+    if(!Number.isInteger(input.revision)||input.revision!==revision)throw Error('Projektet har ändrats i ett annat fönster. Ladda om och spara igen.');
+    if(input.instructions!==undefined){if(typeof input.instructions!=='string'||!input.instructions.trim()||input.instructions.length>8000)throw Error('Skriv klippdirektiv (högst 8 000 tecken).');contents['redigeringsregister.txt']=input.instructions;}
+    const savedAt=new Date().toISOString(),folder=path.join(dir,'Sparade-projekt');await fs.mkdir(folder,{recursive:true});
+    const checkpoint=randomUUID()+'.json';await atomic(path.join(folder,checkpoint),{schema:1,projectId:input.id,revision,savedAt,files:contents});
+    if(input.instructions!==undefined){const file=path.join(dir,'redigeringsregister.txt'),pending=file+'.'+randomUUID()+'.tmp';try{await fs.writeFile(pending,input.instructions,{flag:'wx',mode:0o600});await fs.rename(pending,file);}finally{await fs.rm(pending,{force:true});}}
+    const next={...prior,savedAt,savedRevision:revision,checkpoint};await atomic(path.join(dir,'project-state.json'),next);return next;
+   }
+   const next={...prior,archived:action==='radera',archivedAt:action==='radera'?new Date().toISOString():null};
+   await atomic(path.join(dir,'project-state.json'),next);return next;
+  }finally{managing=false;}
  }
  let importing=false,picking=false;
  async function create(input){
@@ -301,10 +326,11 @@ module.exports.projects=function(root,{probe,chooseFolder}={}){
     if(picking)return send(409,{error:'Mappväljaren är redan öppen.'});picking=true;
     try{return send(200,{source:await chooseFolder()});}finally{picking=false;}
    }
-   if(route!=='/projekt')return send(404,{error:'Sidan hittades inte.'});
+   if(!['/projekt','/projekt/spara','/projekt/radera','/projekt/aterstall'].includes(route))return send(404,{error:'Sidan hittades inte.'});
    req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(body.length>16000)return send(413,{error:'För stor begäran.'});}
+   if(route!=='/projekt')return send(200,await manage(route.split('/').at(-1),JSON.parse(body)));
    return send(201,await create(JSON.parse(body)));
   }catch(e){return send(400,{error:e.message});}
  }
- return {resolve,list,create,handle};
+ return {resolve,list,create,manage,handle};
 };

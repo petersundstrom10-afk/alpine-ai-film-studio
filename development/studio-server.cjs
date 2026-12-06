@@ -4,7 +4,7 @@
   const telemetry = require('./telemetri.cjs');
   const {randomUUID} = require('node:crypto'), {pathToFileURL} = require('node:url');
   const run = promisify(execFile), root = __dirname, volume = path.dirname(root);
-  let activeMutations=0;
+  let activeMutations=0,projectOperation=false;
   const updates=require('./updates.cjs')(root,{isBusy:async()=>{
     if(activeMutations||job?.busy)return true;
     // Detached renderers can outlive the app window. Do not replace their code.
@@ -416,7 +416,7 @@
       if (req.headers.host !== `127.0.0.1:${server.address().port}`) return send(403,{error:'Ogiltig adress.'});
       let projectId='legacy';
       const scoped=req.url.match(new RegExp('^/'+key+'/p/([a-f0-9-]{36})(/.*)?$'));
-      if(scoped){projectId=scoped[1];await projects.resolve(projectId);req.url='/'+key+(scoped[2]||'');}
+      if(scoped){projectId=scoped[1];await projects.resolve(projectId,true);req.url='/'+key+(scoped[2]||'');}
       if(req.url===`/${key}/uppdateringar/starta-om`&&req.method==='POST'){
         if(req.headers.origin!==`http://${req.headers.host}`)return send(403,{error:'Ogiltigt ursprung.'});
         if(!process.send)return send(409,{error:'Avsluta och öppna programmet med din vanliga ikon.'});
@@ -425,10 +425,18 @@
       }
       if(req.url.startsWith(`/${key}/uppdateringar/`))return await updates.handle(req,send,req.url.slice(key.length+1));
       if(['POST','PUT','DELETE','PATCH'].includes(req.method)){
+        if(projectOperation)return send(409,{error:'Ett projekt sparas eller ändras. Försök igen om en stund.'});
         if(updates.blocked())return send(409,{error:'En uppdatering behandlas eller väntar på omstart. Avsluta och öppna programmet igen om installationen är klar.'});
         activeMutations++;countedMutation=true;
       }
-      if(req.url===`/${key}/projekt`||req.url===`/${key}/projekt/valj-mapp`)return await projects.handle(req,send,req.url.slice(key.length+1));
+      if(req.url===`/${key}/projekt`||req.url.startsWith(`/${key}/projekt/`)){
+        const route=req.url.slice(key.length+1),exclusive=['/projekt/spara','/projekt/radera','/projekt/aterstall'].includes(route)&&req.method==='POST';
+        if(exclusive&&(activeMutations>1||job?.busy))return send(409,{error:'Vänta tills pågående redigering eller arbete är klart och försök igen.'});
+        if(exclusive)projectOperation=true;
+        try{return await projects.handle(req,send,route);}finally{if(exclusive)projectOperation=false;}
+      }
+      if(req.method==='GET' && req.url===`/${key}`)return send(200,await fs.readFile(path.join(root,'timeline.html'),'utf8'),'text/html');
+      await projects.resolve(projectId);
       const {timeline,exportTimeline,previewFilm,dialog,registerFile}=await context(projectId);
       if(projectId!=='legacy'&&['/export','/jobb','/alperna-start','/render-clock','/granskning'].some(route=>req.url.startsWith('/'+key+route)))return send(409,{error:'Äldre verktyg hör till Befintligt projekt. Öppna det via Projekt.'});
       if(req.method==='GET' && req.url===`/${key}`) return send(200,await fs.readFile(path.join(root,'timeline.html'),'utf8'),'text/html');

@@ -9,3 +9,11 @@ Export and preview freeze clips.json with the existing frozen plan. Python reads
 Validation: project isolation, invalid paths/empty folders, original byte preservation, scoped HTTP routes/origin protection, batch revisions and undo, direct-player logic, source route, view persistence, preview reset, frozen project export/preview inventories. Browser-created synthetic project and switched between projects. Probing and encoder processes mocked in tests; no real media encoding or live GPT call was tested. The environment lacks a usable Python interpreter/ffmpeg and external-media access. Folder chooser is not exercised by automated tests.
 
 No new runtime modules outside the updater's nine-file allowlist. No user project data or media belongs in this repository. Signed OTA install/rollback is tested separately before publication.
+
+## 0.5.6 project management
+
+Spara projekt writes an immutable checkpoint of project metadata, clip references, plan, timeline edits/history/view, dialogue/proposal/undo and directives. The button includes edited directives and rejects a stale timeline revision before changing them. Checkpoints exclude media, rendered caches and exports. Existing autosave continues.
+
+Radera sets a persistent archive marker without moving or deleting any project files. Archived projects appear under Raderade projekt with Återställ. This preserves detached render paths, exports and media. Both legacy and new projects support archive/restore; the HTML shell and project manager stay reachable even when legacy is archived. Every data request revalidates archive state, including cached contexts. Save/archive/restore are exclusive with other API mutations in the running server.
+
+Tests added: immutable save checkpoints, stale save rejection without directive overwrite, archive persistence across manager restart, restoration, original/export preservation, legacy archive/restore and HTTP rejection of stale-window writes. Browser verified save confirmation and project list; deletion confirmation was displayed, but browser automation could not complete its native dialog. Delete/restore completion tested through actual HTTP endpoints instead.
