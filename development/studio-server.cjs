@@ -411,6 +411,7 @@
   const renderStart = require('./render-start.cjs')(root);
   const renderClock = require('./render-clock.cjs')(root,volume);
   const review = require('./review.cjs')(root,volume);
+  let registerBusy=false;
   const key = process.env.BRA_GRUS_SESSION_KEY || randomUUID();
   const server=http.createServer(async(req,res)=>{
     let countedMutation=false;
@@ -463,6 +464,35 @@
       if(req.url===`/${key}/tidslinje/export`) return await exportTimeline(req,send);
       if(req.url.startsWith(`/${key}/tidslinje`)) return await timeline.handle(req,send,req.url.slice(key.length+1));
       if(req.method==='GET' && req.url===`/${key}/status`) return send(200,{job,sourceDefault,outputDefault});
+      if(req.url===`/${key}/register/mallar`||req.url===`/${key}/register/profil`){
+        const templates=req.url.endsWith('/mallar'),file=templates?path.join(root,'klippregister-mallar.json'):registerFile+'.profil.json';
+        const readProfile=async()=>{try{return JSON.parse(await fs.readFile(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;return templates?{revision:0,templates:[]}:null;}};
+        if(req.method==='GET'){const saved=await readProfile();if(!templates&&saved&&saved.effective!==await fs.readFile(registerFile,'utf8'))return send(200,null);return send(200,saved);}
+        if(req.method!=='PUT')return send(405,{error:'Metoden stöds inte.'});
+        if(req.headers.origin!==`http://${req.headers.host}`)return send(403,{error:'Ogiltigt ursprung.'});
+        if(registerBusy)return send(409,{error:'Registret sparas redan. Försök igen.'});
+        req.setEncoding('utf8');let body='';for await(const part of req){body+=part;if(body.length>20000)return send(413,{error:'För stor begäran.'});}
+        registerBusy=true;try{
+          const input=JSON.parse(body),saved=await readProfile();
+          const atomic=async(target,value)=>{const pending=target+'.'+randomUUID()+'.tmp';try{await fs.writeFile(pending,value,{flag:'wx',mode:0o600});await fs.rename(pending,target);}finally{await fs.rm(pending,{force:true});}};
+          if(templates){
+            if(input.revision!==saved.revision)return send(409,{error:'Mallregistret har ändrats. Öppna registret igen.'});
+            if(typeof input.name!=='string'||!input.name.trim()||input.name.length>80||typeof input.text!=='string'||!input.text.trim()||input.text.length>7000)return send(400,{error:'Ange mallnamn och instruktioner, högst 7 000 tecken.'});
+            const items=[...saved.templates],id=input.id||randomUUID(),index=items.findIndex(x=>x.id===id);
+            if(input.id&&index<0)return send(400,{error:'Mallen finns inte.'});
+            const item={id,name:input.name.trim(),text:input.text};if(index>=0)items[index]=item;else items.push(item);
+            if(items.length>100)return send(400,{error:'Registret stöder högst 100 mallar.'});
+            const next={revision:saved.revision+1,templates:items};await atomic(file,JSON.stringify(next));return send(200,next);
+          }
+          if(autoEditor.isBusy())return send(409,{error:'Vänta tills AI-körningen är klar innan du ändrar instruktionerna.'});
+          if(typeof input.base!=='string'||typeof input.addition!=='string')return send(400,{error:'Ogiltiga instruktioner.'});
+          const effective=[input.base.trim(),input.addition.trim()].filter(Boolean).join('\n\nProjektets tillägg:\n');
+          if(!effective||effective.length>8000)return send(400,{error:'Skriv instruktioner, högst 8 000 tecken totalt.'});
+          const previous=await fs.readFile(registerFile,'utf8');if(input.expected!==previous)return send(409,{error:'Projektets instruktioner har ändrats. Öppna registret igen innan du sparar.'});
+          await atomic(registerFile+'.previous.txt',previous);await atomic(registerFile,effective);
+          await atomic(file,JSON.stringify({base:input.base,addition:input.addition,effective}));return send(200,{instructions:effective});
+        }catch(e){return send(400,{error:e.message});}finally{registerBusy=false;}
+      }
       if(req.url===`/${key}/register` && req.method==='GET'){
         return send(200,{instructions:await fs.readFile(registerFile,'utf8')});
       }

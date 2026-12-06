@@ -107,7 +107,7 @@ module.exports = function timeline(root, codeRoot=root) {
     return {revision:state.revision,clips,duration,canUndo:Boolean(state.undo?.length),canRedo:Boolean(state.redo?.length)};
   }
 
-  async function save(input) {
+  async function save(input,largeAI=false) {
     let fd;
     try { fd = await fs.open(lock,'wx'); }
     catch (error) {
@@ -149,7 +149,7 @@ module.exports = function timeline(root, codeRoot=root) {
        state.imports.sources.push(...added);state.order=previousOrder;
       }else{
       const changes=input.batch ?? [input];
-      if(!Array.isArray(changes)||changes.length<1||changes.length>400||new Set(changes.map(c=>c?.id)).size!==changes.length)throw Object.assign(new Error('Ogiltig grupp av klippändringar.'),{status:400});
+      if(!Array.isArray(changes)||changes.length<1||changes.length>(largeAI?compile(state).clips.length:400)||new Set(changes.map(c=>c?.id)).size!==changes.length)throw Object.assign(new Error('Ogiltig grupp av klippändringar.'),{status:400});
       const isBatch=Boolean(input.batch);
       for(const change of changes){
       if(!change||!Number.isInteger(change.id)||(isBatch&&(change.move!==undefined||change.split!==undefined||change.reset!==undefined||change.history!==undefined)))throw Object.assign(new Error('Gruppändringar får bara korta eller ta bort klipp.'),{status:400});
@@ -205,7 +205,7 @@ module.exports = function timeline(root, codeRoot=root) {
       }
       if(input.aiEvidence!==undefined){
         const evidence=input.aiEvidence;
-        if(!Array.isArray(evidence)||evidence.length>400||!Number.isFinite(input.targetSeconds)||input.targetSeconds<=0||input.targetSeconds>36000)throw Object.assign(Error('Ogiltigt AI-underlag.'),{status:400});
+        if(!Array.isArray(evidence)||evidence.length>(largeAI?compile(state).clips.length:400)||!Number.isFinite(input.targetSeconds)||input.targetSeconds<=0||input.targetSeconds>36000)throw Object.assign(Error('Ogiltigt AI-underlag.'),{status:400});
         const before=compile({...state,...previous}).clips,after=compile(state).clips;
         const records=evidence.map(e=>{const b=before.find(c=>c.id===e.id),c=after.find(c=>c.id===e.id);if(!b||!c||b.omit||typeof e.reason!=='string'||typeof e.observations!=='string'||e.reason.length>4000||e.observations.length>4000)throw Object.assign(Error('Ogiltig AI-motivering.'),{status:400});return {sourceId:c.sourceId,mediaIndex:c.mediaIndex,sourceKey:c.sourceKey,first:b.from,last:b.to,from:c.from,to:c.to,omit:c.omit,reason:e.reason,observations:e.observations};});
         state.aiReview={revision:state.revision+1,targetSeconds:input.targetSeconds,records};
@@ -263,7 +263,8 @@ module.exports = function timeline(root, codeRoot=root) {
   async function sources(state){state??=await load();return [...await read(path.join(root,'alperna-engine','clips.json')),...(state.imports?.sources||[])];}
   async function importMedia(mediaImport,revision){return save({mediaImport,revision});}
   async function source(index){const state=await load();if(![...state.film.plan,...(state.imports?.plan||[])].some(s=>s.index===index))return null;return (await sources(state))[index];}
-  return {handle,snapshot,sources,source,importMedia};
+  async function applyAI(input){if(!input||!Number.isInteger(input.revision)||!Array.isArray(input.batch)||!Array.isArray(input.aiEvidence)||new Set(input.aiEvidence.map(e=>e.id)).size!==input.aiEvidence.length)throw Error('Ogiltigt AI-underlag.');return save({revision:input.revision,batch:input.batch,aiEvidence:input.aiEvidence,targetSeconds:input.targetSeconds},true);}
+  return {handle,snapshot,sources,source,importMedia,applyAI};
 };
 
 

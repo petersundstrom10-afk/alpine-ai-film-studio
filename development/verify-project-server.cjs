@@ -14,6 +14,20 @@ try{
  const create=async name=>{const r=await call('/projekt',{name,source,minutes:1,instructions:'Testvillkor'});assert.equal(r.status,201,r.text);return JSON.parse(r.text);};
  const a=await create('Testfilm A'),b=await create('Testfilm B');
  assert.equal(JSON.parse((await call('/projekt')).text).projects.length,3);
+ const tp='/p/'+b.id+'/register';
+ const oldRules=JSON.parse((await call(tp)).text).instructions;
+ assert.equal((await call(tp+'/mallar',{revision:0,name:'Enduro',text:'Synthetic shared instructions'},'http://foreign','PUT')).status,403);
+ assert.equal((await call(tp+'/mallar',{revision:0,name:'Enduro',text:'Synthetic shared instructions'},undefined,'PUT')).status,200);
+ const templates=JSON.parse((await call('/p/'+a.id+'/register/mallar')).text);assert.equal(templates.templates[0].name,'Enduro');
+ assert.equal((await call(tp+'/mallar',{revision:0,name:'Stale',text:'Test'},undefined,'PUT')).status,409);
+ assert.equal((await call(tp+'/profil',{base:'Synthetic shared instructions',addition:'Synthetic project addition',expected:oldRules},undefined,'PUT')).status,200);
+ const stored=JSON.parse((await call(tp)).text).instructions;assert.match(stored,/Synthetic project addition/);assert.match(stored,/Synthetic shared instructions/);
+ assert.equal((await call(tp+'/profil',{base:'Overwrite',addition:'',expected:oldRules},undefined,'PUT')).status,409);
+ assert.equal(await fs.readFile(root+'/Projekt/'+b.id+'/redigeringsregister.txt.previous.txt','utf8'),oldRules);
+ assert.equal(JSON.parse((await call(tp+'/profil')).text).addition,'Synthetic project addition');
+ assert.ok(!JSON.parse((await call('/p/'+a.id+'/register')).text).instructions.includes('Synthetic project addition'));
+ console.log('PASS shared templates, isolated project additions, previous instructions backup, stale-write and origin protection.');
+
  for(const p of [a,b]){assert.match((await call('/p/'+p.id)).text,/id="openProjects"/);assert.equal((await call('/p/'+p.id+'/tidslinje/forhandsfilm/kalla/0')).text,'SYNTHETIC MEDIA');}
  assert.equal((await call('/p/'+a.id+'/tidslinje/data',{revision:0,id:0,from:1,to:8,omit:false},undefined,'PUT')).status,200);
  assert.equal(JSON.parse((await call('/p/'+b.id+'/tidslinje/data')).text).revision,0);
