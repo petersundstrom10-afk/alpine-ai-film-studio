@@ -11,3 +11,6 @@ User supplied successful normal-Mac Codex text connection output. Agent-host liv
 The auto-editor source is embedded inside dialog.cjs to remain compatible with the original nine-file OTA allowlist. Signed installation and rollback checked using the original 0.5.0 updater with local package transport before publication. No private media, project data, user directives or signing key are included in publication.
 
 Published and read back: main commit 51ae5c0af423588dbf2ff0948337a49c80a4509a, OTA 0.5.9 release 10. Manifest and all nine runtime assets compared byte-for-byte to signed local package. Previous versions retained. No user app installation changed.
+
+## 0.5.18 timing validation
+One-frame boundary tolerance only; larger invalid intervals retry the same three actual image samples up to three total model attempts with an explicit relative-time reminder. Persistent invalid intervals fail atomically with clip ID. No invented visual evidence or arbitrary clamping. No resumption added. Mocked regression tests cover recovery, retry cap, unchanged timeline after failure, rounding, cancellation, stale revision, original preservation.
