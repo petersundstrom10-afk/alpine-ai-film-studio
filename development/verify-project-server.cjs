@@ -7,7 +7,7 @@ try{
  for(const name of ['telemetri','render-start','render-clock','review'])await fs.writeFile(root+'/'+name+'.cjs','module.exports=()=>()=>{};');
  await fs.writeFile(root+'/stream-video.cjs',"module.exports=async(req,res,file)=>{res.end(await require('node:fs/promises').readFile(file));};");
  await fs.writeFile(root+'/verktyg/ffprobe','#!'+process.execPath+'\nconsole.log(JSON.stringify({streams:[{codec_type:"video",width:640,height:360,duration:12}],format:{duration:12}}));',{mode:0o755});
- let output='';child=spawn(process.execPath,[root+'/studio-server.cjs','--app'],{env:{...process.env,BRA_GRUS_SESSION_KEY:'fixture'},stdio:['ignore','pipe','pipe']});child.stdout.on('data',x=>output+=x);child.stderr.on('data',x=>output+=x);
+ let output='';child=spawn(process.execPath,[root+'/studio-server.cjs','--app'],{env:{...process.env,BRA_GRUS_SESSION_KEY:'fixture'},stdio:['ignore','pipe','pipe']});child.stdout.on('data',x=>output+=x);child.stderr.on('data',x=>{output+=x;if(process.argv.includes('--serve'))process.stderr.write(x);});
  const url=await new Promise((resolve,reject)=>{let n=0;const timer=setInterval(()=>{const match=output.match(/http:\/\/127\.0\.0\.1:\d+\/fixture/);if(match){clearInterval(timer);resolve(match[0]);}else if(++n>80||child.exitCode!==null){clearInterval(timer);reject(Error(output));}},100);});
  const call=async(route,body,origin=new URL(url).origin,method=body===undefined?'GET':'POST')=>{const r=await fetch(url+route,{method,headers:{origin,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,text:await r.text()};};
  assert.equal((await call('/projekt',{},'http://foreign')).status,403);
@@ -50,6 +50,26 @@ try{
  assert.deepEqual(await Promise.all(['alperna-engine/clips.json','tmp/alperna-app-run/filmplan.json','review-project.json'].map(f=>fs.readFile(base+'/'+f,'utf8'))),originals);
  assert.equal(await fs.readFile(more+'/extra.mov','utf8'),'EXTRA SYNTHETIC MEDIA');
  console.log('PASS append media: preserved split/trim/order, direct-source route, frozen render sources, duplicate/stale rejection, atomic undo/redo, other project and originals untouched.');
+
+ // Explicit file selection must never scan unselected siblings.
+ const selected=path.join(tmp,'selected');await fs.mkdir(selected);
+ const first=selected+'/Åktur med mellanslag.mov',second=more+'/andra.mp4';
+ await fs.writeFile(first,'FIRST');await fs.writeFile(second,'SECOND');await fs.writeFile(selected+'/unselected.mov','UNSELECTED');
+ const created=await call('/projekt',{name:'Valda filmer',files:[first],minutes:1,instructions:'Privata direktiv'});
+ assert.equal(created.status,201,created.text);const c=JSON.parse(created.text),ct='/p/'+c.id+'/tidslinje/data';
+ const croot=path.join(root,'Projekt',c.id),engine=require('./timeline.cjs')(croot);
+ assert.equal((await engine.sources()).length,1);assert.equal((await engine.sources())[0].file,await fs.realpath(first));
+ let add=await call('/projekt/media',{id:c.id,revision:0,files:[second,second]});assert.equal(add.status,200,add.text);
+ assert.equal((await engine.sources()).length,2);const after=JSON.parse(add.text);
+ assert.equal((await call(ct,{revision:after.revision,history:'undo'},undefined,'PUT')).status,200);assert.equal((await engine.sources()).length,1);
+ const revision=JSON.parse((await call(ct)).text).revision;
+ for(const files of [[],[first,selected+'/missing.mov'],[selected],[first,selected+'/wrong.txt']]){
+  const invalid=await call('/projekt/media',{id:c.id,revision,files});assert.equal(invalid.status,400,invalid.text);
+  assert.equal(JSON.parse((await call(ct)).text).revision,revision);assert.equal((await engine.sources()).length,1);
+ }
+ const multi=await call('/projekt',{name:'Flera valda',files:[first,second,first],minutes:1,instructions:''});assert.equal(multi.status,201,multi.text);assert.equal(JSON.parse(multi.text).files,2);
+ assert.equal(await fs.readFile(first,'utf8'),'FIRST');assert.equal(await fs.readFile(second,'utf8'),'SECOND');
+ console.log('PASS explicit single/multiple files in new/existing projects, cross-folder selection, Unicode/spaces, deduplication, no sibling scanning, invalid selection atomicity and undo.');
  assert.equal((await call('/projekt/radera',{id:'legacy'})).status,200);assert.equal((await call('')).status,200);assert.equal((await call('/projekt')).status,200);
  assert.equal((await call('/projekt/aterstall',{id:'legacy'})).status,200);
  console.log('PASS HTTP scoped project create/list, source playback route, independent revisions, legacy tools isolation, update route and origin checks. ffprobe/streaming dependencies mocked.');

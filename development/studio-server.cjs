@@ -393,7 +393,10 @@
     execute({action,minutes:60,source:process.argv[3],only:process.argv[4]},{}).then(result=>console.log(JSON.stringify(result,null,2))).catch(error=>{console.error(error.stderr || error.message);process.exitCode=1;});
     return;
   }
-  const projects=require('./timeline.cjs').projects(root,{probe,chooseFolder:async()=>{
+  const projects=require('./timeline.cjs').projects(root,{probe,chooseFiles:async()=>{
+    try {const result=await run('/usr/bin/osascript',['-l','JavaScript','-e', 'var a=Application.currentApplication();a.includeStandardAdditions=true;JSON.stringify(a.chooseFile({withPrompt:"Välj en eller flera filmer",ofType:["public.movie"],multipleSelectionsAllowed:true}).map(function(f){return f.toString();}));'],{timeout:180000});const files=JSON.parse(result.stdout.trim());if(!Array.isArray(files)||files.some(f=>typeof f!=='string'))throw Error('Ogiltigt filval');return files;}
+    catch(e){if(String(e.stderr).includes('-128'))return [];console.error('Film file picker failed:',e.stderr||e.message);throw Error('Filväljaren kunde inte öppnas. Prova Välj filmmapp.');}
+  },chooseFolder:async()=>{
     try {const result=await run('/usr/bin/osascript',['-e','POSIX path of (choose folder with prompt "Välj mappen med filmer för det nya projektet")'],{timeout:180000});return result.stdout.trim();}
     catch(e){if(String(e.stderr).includes('-128'))return '';throw Error('Mappväljaren kunde inte öppnas. Ange mappens sökväg i fältet.');}
   }});
