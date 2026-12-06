@@ -14,3 +14,6 @@ Published and read back: main commit 51ae5c0af423588dbf2ff0948337a49c80a4509a, O
 
 ## 0.5.18 timing validation
 One-frame boundary tolerance only; larger invalid intervals retry the same three actual image samples up to three total model attempts with an explicit relative-time reminder. Persistent invalid intervals fail atomically with clip ID. No invented visual evidence or arbitrary clamping. No resumption added. Mocked regression tests cover recovery, retry cap, unchanged timeline after failure, rounding, cancellation, stale revision, original preservation.
+
+## 0.5.19 image density and ETA
+Samples accepted: 3 (default, existing 15/50/85 percent) or 10 (5/15/.../95 percent). Actual image attachments and required evidence indices track that count. Last started level persists in per-project auto-edit.json and reloads in the selector. ETA uses elapsed wall time per finished clip multiplied by remaining clips, after two completions; retries count towards elapsed time. It is an estimate, not a deadline or resumption feature. verify-analysis-level.cjs validates 30 mocked image extractions/attachments across three clips, matching prompt indices, ETA warmup/finite result, persistence and invalid level rejection. Existing automation and integration tests passed. No actual model call or paid API usage during tests.
