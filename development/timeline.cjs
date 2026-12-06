@@ -3,7 +3,7 @@ const {randomUUID} = require('node:crypto');
 const path = require('node:path');
 const read = async file => JSON.parse(await fs.readFile(file,'utf8'));
 
-module.exports = function timeline(root) {
+module.exports = function timeline(root, codeRoot=root) {
   const run = path.join(root,'tmp','alperna-app-run');
   const editFile = path.join(run,'timeline-edits.json');
   const lock = editFile + '.lock';
@@ -190,8 +190,8 @@ module.exports = function timeline(root) {
   }
 
   async function handle(req,send,route) {
-    if (req.method==='GET' && route==='/tidslinje') return send(200,await fs.readFile(path.join(root,'timeline.html'),'utf8'),'text/html');
-    if (req.method==='GET' && route==='/tidslinje.js') return send(200,await fs.readFile(path.join(root,'timeline.js'),'utf8'),'text/javascript');
+    if (req.method==='GET' && route==='/tidslinje') return send(200,await fs.readFile(path.join(codeRoot,'timeline.html'),'utf8'),'text/html');
+    if (req.method==='GET' && route==='/tidslinje.js') return send(200,await fs.readFile(path.join(codeRoot,'timeline.js'),'utf8'),'text/javascript');
     if(route==='/tidslinje/vy'){
       const file=path.join(run,'timeline-view.json');
       if(req.method==='GET'){try{return send(200,await read(file));}catch(e){if(e.code==='ENOENT')return send(200,null);throw e;}}
@@ -225,3 +225,86 @@ module.exports = function timeline(root) {
 };
 
 
+
+// Project storage lives alongside the app; original media is referenced, never moved.
+module.exports.projects=function(root,{probe,chooseFolder}={}){
+ const home=path.join(root,'Projekt');
+ const valid=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
+ async function resolve(id){
+  if(id==='legacy')return root;
+  if(!valid(id))throw Error('Ogiltigt projekt.');
+  const dir=path.join(home,id),real=await fs.realpath(dir);
+  if((await fs.lstat(dir)).isSymbolicLink()||real!==path.join(await fs.realpath(home),id))throw Error('Projektmappen får inte vara en länk.');
+  const meta=await read(path.join(dir,'project.json'));
+  if(meta.id!==id||meta.schema!==1)throw Error('Projektet kunde inte läsas.');
+  return dir;
+ }
+ async function list(){
+  const items=[{id:'legacy',name:'Befintligt projekt'}];
+  for(const entry of await fs.readdir(home,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e;})){
+   if(!entry.isDirectory()||!valid(entry.name))continue;
+   try{const dir=await resolve(entry.name);items.push(await read(path.join(dir,'project.json')));}catch{/* Incomplete imports are not selectable. */}
+  }
+  return items;
+ }
+ let importing=false,picking=false;
+ async function create(input){
+  if(importing)throw Error('Ett projekt importeras redan. Vänta tills det är klart.');
+  if(!input||typeof input.name!=='string'||!input.name.trim()||input.name.length>100||/[\x00-\x1f]/.test(input.name)||typeof input.source!=='string'||typeof input.instructions!=='string'||input.instructions.length>7800||!Number.isFinite(input.minutes)||input.minutes<1||input.minutes>600)throw Error('Ange projektnamn, källmapp, önskad längd (1–600 minuter) och klippdirektiv.');
+  importing=true;
+  try{
+   const source=await fs.realpath(input.source),app=await fs.realpath(root);
+   if(source===app||source.startsWith(app+path.sep))throw Error('Välj en filmmapp utanför programmappen.');
+   if(!(await fs.stat(source)).isDirectory())throw Error('Välj en mapp med filmer.');
+   const files=[];
+   async function walk(dir){for(const e of await fs.readdir(dir,{withFileTypes:true})){
+    if(e.name.startsWith('.'))continue;
+    const file=path.join(dir,e.name);if(file===app)continue;
+    if(e.isDirectory())await walk(file);else if(e.isFile()&&/\.(mp4|mov|m4v)$/i.test(e.name)){files.push(file);if(files.length>10000)throw Error('Välj en mindre filmmapp (högst 10 000 filer).');}
+   }}
+   await walk(source);files.sort();if(!files.length)throw Error('Mappen innehåller inga MP4-, MOV- eller M4V-filer.');
+   const clips=[],plan=[],review=[];let time=0;
+   for(const file of files){
+    const data=await probe(file),video=data.streams?.find(s=>s.codec_type==='video'&&!s.disposition?.attached_pic);
+    const duration=Math.floor(Number(video?.duration||data.format?.duration)*25)/25;
+    if(!video||!Number.isFinite(duration)||duration<.2||!video.width||!video.height)throw Error('Kunde inte läsa videon: '+path.basename(file)+'. Inget projekt har skapats.');
+    const index=clips.length;clips.push({file,duration,video,audio:data.streams.some(s=>s.codec_type==='audio')});
+    for(let start=0;start<duration;){
+     let end=Math.min(duration,start+50);if(duration-end<.2)end=duration;
+     const scene=path.basename(file),id=plan.length;
+     plan.push({index,start,end,filmTime:time,scene,speed:[],place:null,reuse:false});
+     review.push({id,start,end,timeline:time,scene,excluded:false});
+     time=Math.round((time+end-start)*25)/25;start=end;
+     if(plan.length>20000)throw Error('För mycket material i ett projekt. Välj en mindre mapp.');
+    }
+   }
+   await fs.mkdir(home,{recursive:true});
+   const id=randomUUID(),staging=path.join(home,'.import-'+id),dir=path.join(home,id),run=path.join(staging,'tmp','alperna-app-run');
+   const meta={schema:1,id,name:input.name.trim(),created:new Date().toISOString(),source,minutes:input.minutes,files:clips.length,duration:time};
+   await fs.mkdir(run,{recursive:true});await fs.mkdir(path.join(staging,'alperna-engine'));
+   const write=(name,value)=>fs.writeFile(path.join(staging,name),JSON.stringify(value),{flag:'wx',mode:0o600});
+   await write('alperna-engine/clips.json',clips);await write('review-project.json',{clips:review});
+   await write('tmp/alperna-app-run/filmplan.json',{projectSchema:1,summary:'Inga bilder eller GPS-data har analyserats.',plan});
+   await write('tmp/alperna-app-run/chapters.json',[[0,meta.name]]);await write('tmp/alperna-app-run/cues.json',[]);
+   await write('studio-dialog.json',[]);
+   await fs.writeFile(path.join(staging,'redigeringsregister.txt'),'Önskad slutlängd: '+input.minutes+' minuter.\n'+input.instructions,{flag:'wx',mode:0o600});
+   await write('project.json',meta);await fs.rename(staging,dir);
+   return meta;
+  }finally{importing=false;}
+ }
+ async function handle(req,send,route){
+  if(route==='/projekt'&&req.method==='GET')return send(200,{projects:await list()});
+  if(req.method!=='POST')return send(405,{error:'Metoden stöds inte.'});
+  if(req.headers.origin!==`http://${req.headers.host}`)return send(403,{error:'Ogiltigt ursprung.'});
+  try{
+   if(route==='/projekt/valj-mapp'){
+    if(picking)return send(409,{error:'Mappväljaren är redan öppen.'});picking=true;
+    try{return send(200,{source:await chooseFolder()});}finally{picking=false;}
+   }
+   if(route!=='/projekt')return send(404,{error:'Sidan hittades inte.'});
+   req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(body.length>16000)return send(413,{error:'För stor begäran.'});}
+   return send(201,await create(JSON.parse(body)));
+  }catch(e){return send(400,{error:e.message});}
+ }
+ return {resolve,list,create,handle};
+};

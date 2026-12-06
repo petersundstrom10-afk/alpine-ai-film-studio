@@ -4,3 +4,5 @@
 
 dialog{background:#15221b;color:#edf2ed;border:1px solid #53675d;border-radius:12px;padding:24px;width:min(760px,90vw);max-height:85vh;overflow:auto}dialog::backdrop{background:#0009}dialog .actions{flex-wrap:wrap}dialog h2{flex:1}.inspector>.ai>details{margin:8px 0 16px}.inspector #instructions{min-height:120px}.inspector .ai{border-top:1px solid #53675d;padding-top:12px}
 
+
+#projectsDialog{width:min(720px,94vw);max-height:88vh;overflow:auto;background:#18231f;color:#eef6ef;border:1px solid #53675d;border-radius:12px;padding:24px}#newProject{display:grid;gap:12px}#newProject label{display:grid;gap:6px}#newProject input{font:inherit;padding:9px;background:#101b16;color:#fff;border:1px solid #53675d;border-radius:6px}#projectList{display:grid;gap:8px;margin:16px 0}#projectList a{color:#d8edb5;padding:8px}#projectsDialog p{font-size:13px;line-height:1.5}

@@ -10,6 +10,7 @@ const Bridge=require('./studio-bridge.js');
   await write(path.join(run,'filmplan.json'),{plan:[{start:0,end:10,filmTime:0,speed:[{from:2,to:8,speed:100}],place:'Lysekil'},{start:20,end:30,filmTime:10,speed:[],place:'Alperna'}]});
   await write(path.join(root,'review-project.json'),{clips:[{id:10,start:0,end:10,timeline:0},{id:20,start:20,end:30,timeline:10}]});
   await write(path.join(run,'chapters.json'),[[0,'Start'],[10,'Berg']]);await write(path.join(run,'cues.json'),[[4,2,100]]);
+  await fs.mkdir(path.join(root,'alperna-engine'));await write(path.join(root,'alperna-engine','clips.json'),[{file:'synthetic.mov'}]);
   let timeline=require('./timeline.cjs')(root),rules='Behåll inbromsningen',chat;
   const fetch=async(url,options)=>{
    let status,body;

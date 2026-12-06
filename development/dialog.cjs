@@ -57,7 +57,7 @@ async function answer(messages, context) {
   }
 }
 
-module.exports = function dialog(root) {
+module.exports = function dialog(root, codeRoot=root) {
   const history = path.join(root,'studio-dialog.json');
   let busy = false;
 
@@ -210,8 +210,8 @@ module.exports = function dialog(root) {
 
   return async (req, send, route) => {
     if (req.method === 'GET') {
-      if (route === '/dialog') return send(200,await fs.readFile(path.join(root,'dialog.html'),'utf8'),'text/html');
-      if (route === '/dialog.js') return send(200,await fs.readFile(path.join(root,'dialog.js'),'utf8'),'text/javascript');
+      if (route === '/dialog') return send(200,await fs.readFile(path.join(codeRoot,'dialog.html'),'utf8'),'text/html');
+      if (route === '/dialog.js') return send(200,await fs.readFile(path.join(codeRoot,'dialog.js'),'utf8'),'text/javascript');
       if (route === '/dialog/meddelanden') return send(200,{messages:await readHistory()});
     }
     if (req.method !== 'POST' || route !== '/dialog/meddelanden') return send(404,{error:'Sidan hittades inte.'});
