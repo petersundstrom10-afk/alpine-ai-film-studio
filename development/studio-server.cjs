@@ -430,7 +430,7 @@
         activeMutations++;countedMutation=true;
       }
       if(req.url===`/${key}/projekt`||req.url.startsWith(`/${key}/projekt/`)){
-        const route=req.url.slice(key.length+1),exclusive=['/projekt/spara','/projekt/radera','/projekt/aterstall'].includes(route)&&req.method==='POST';
+        const route=req.url.slice(key.length+1),exclusive=['/projekt/spara','/projekt/radera','/projekt/aterstall','/projekt/media'].includes(route)&&req.method==='POST';
         if(exclusive&&(activeMutations>1||job?.busy))return send(409,{error:'Vänta tills pågående redigering eller arbete är klart och försök igen.'});
         if(exclusive)projectOperation=true;
         try{return await projects.handle(req,send,route);}finally{if(exclusive)projectOperation=false;}

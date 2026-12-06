@@ -9,7 +9,7 @@ class DirectTimelinePlayer{
   video.addEventListener('ended',()=>{if(this.enabled&&!this.pending&&this.wanted)this.advance();});
   video.addEventListener('error',()=>{if(this.enabled){this.pause();this.onStatus('Originalklippet kunde inte spelas. Kontrollera filmdisken. Du kan också välja Renderad förhandsfilm.');}});
  }
- static spans(state){const result=[];for(const c of state.clips.filter(c=>!c.omit)){const start=c.sourceStart+c.from,end=c.sourceStart+c.to,last=result.at(-1);if(last&&last.mediaIndex===c.mediaIndex&&Math.abs(last.end-start)<.001){last.end=end;}else result.push({mediaIndex:c.mediaIndex,start,end,time:c.time});}return result;}
+ static spans(state){const result=[];for(const c of state.clips.filter(c=>!c.omit)){const start=c.sourceStart+c.from,end=c.sourceStart+c.to,last=result.at(-1);if(last&&last.mediaIndex===c.mediaIndex&&last.sourceKey===c.sourceKey&&Math.abs(last.end-start)<.001){last.end=end;}else result.push({mediaIndex:c.mediaIndex,sourceKey:c.sourceKey,start,end,time:c.time});}return result;}
  setState(state,head=this.head){this.spans=DirectTimelinePlayer.spans(state);this.duration=state.duration;this.seek(head);}
  enable(){this.enabled=true;this.video.controls=false;}
  disable(){this.pause();this.enabled=false;this.pending=false;this.active=null;this.generation++;this.video.controls=true;}
@@ -19,7 +19,7 @@ class DirectTimelinePlayer{
  loop(){if(this.frame!==null||!this.wanted)return;this.frame=this.schedule(()=>{this.frame=null;this.tick();if(this.wanted)this.loop();});}
  seek(time){if(!this.enabled)return;this.head=Math.max(0,Math.min(time,this.duration));this.onTime(this.head);const span=this.spans.find(s=>this.head<s.time+s.end-s.start-.000001)||this.spans.at(-1);if(!span)return;
   const target=span.start+Math.min(this.head-span.time,Math.max(0,span.end-span.start-.04));
-  const src=this.url(span.mediaIndex);if(!Number.isInteger(span.mediaIndex)){this.pause();this.onStatus('Klippets källinformation saknas. Öppna programmet igen efter uppdateringen.');return;}
+  const src=this.url(span.mediaIndex,span.sourceKey);if(!Number.isInteger(span.mediaIndex)){this.pause();this.onStatus('Klippets källinformation saknas. Öppna programmet igen efter uppdateringen.');return;}
   this.active=span;this.target=target;this.pending=true;this.generation++;this.video.pause();
   if(this.video.getAttribute('src')!==src){this.video.src=src;this.video.load();}else if(this.video.readyState>=1)this.applySeek();
  }

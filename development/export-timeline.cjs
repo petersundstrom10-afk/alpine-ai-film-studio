@@ -38,7 +38,7 @@ module.exports=function(root,timeline,codeRoot=root){
    await fs.writeFile(path.join(run,'cues.json'),JSON.stringify(cues),{flag:'wx'});
    const outputFolder=root===codeRoot?path.dirname(root):path.join(root,'Export');
    await fs.mkdir(outputFolder,{recursive:true});
-   await fs.copyFile(path.join(root,'alperna-engine','clips.json'),path.join(run,'clips.json'));
+   await fs.writeFile(path.join(run,'clips.json'),JSON.stringify(snapshot?.sources??await timeline.sources()),{flag:'wx'});
    const output=path.join(outputFolder,'Bra Grus - klippning '+revision+' - '+id.slice(0,8)+'.mp4');
    const item={id,run,output,revision,total:JSON.parse(plan).plan.length,started:new Date().toISOString()};
    const log=await fs.open(path.join(run,'render.log'),'wx');

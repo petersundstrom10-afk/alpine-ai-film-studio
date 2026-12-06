@@ -57,7 +57,7 @@ module.exports = function previewFilm(root, timeline, codeRoot=root) {
     }
     try {
       await fs.writeFile(path.join(dir,'filmplan.json'),plan,{flag:'wx'});
-      await fs.copyFile(sourcesFile,path.join(dir,'clips.json'));
+      await fs.writeFile(path.join(dir,'clips.json'),JSON.stringify(snapshot?.sources??JSON.parse(await fs.readFile(sourcesFile,'utf8'))),{flag:'wx'});
       for (const name of ['chapters','cues']) {
         const destination = path.join(dir,name+'.json');
         if (snapshot) await fs.writeFile(destination,JSON.stringify(snapshot[name]),{flag:'wx'});
@@ -92,13 +92,13 @@ module.exports = function previewFilm(root, timeline, codeRoot=root) {
     if (req.method==='POST' && req.headers.origin!==`http://${req.headers.host}`) {
       return send(403,{error:'Ogiltigt ursprung.'});
     }
-    const sourceRoute=/^\/tidslinje\/forhandsfilm\/kalla\/(\d+)$/.exec(route);
+    const sourceRoute=/^\/tidslinje\/forhandsfilm\/kalla\/(\d+)(?:\/([a-f0-9-]{36}))?$/.exec(route);
     if(sourceRoute && ['GET','HEAD'].includes(req.method)){
       const index=Number(sourceRoute[1]);
-      const film=JSON.parse(await fs.readFile(path.join(current,'filmplan.json'),'utf8'));
-      if(!Number.isSafeInteger(index)||!film.plan.some(segment=>segment.index===index))return send(404,{error:'Klippet finns inte i projektet.'});
-      const sources=JSON.parse(await fs.readFile(sourcesFile,'utf8'));
-      const file=sources[index]?.file;
+      if(!Number.isSafeInteger(index))return send(404,{error:'Klippet finns inte i projektet.'});
+      const source=await timeline.source(index);
+      if(sourceRoute[2]&&sourceRoute[2]!==source?.sourceKey)return send(404,{error:'Källfilen har ändrats. Läs in projektet igen.'});
+      const file=source?.file;
       if(typeof file!=='string'||!path.isAbsolute(file)||! /\.(mp4|mov|m4v)$/i.test(file))return send(404,{error:'Källfilen saknas i projektet.'});
       try{await fs.access(file);}catch{return send(404,{error:'Källfilen kan inte läsas. Kontrollera att filmdisken är ansluten.'});}
       return streamVideo(req,res,file);

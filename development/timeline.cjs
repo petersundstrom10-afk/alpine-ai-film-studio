@@ -24,7 +24,8 @@ module.exports = function timeline(root, codeRoot=root) {
     return {film,visible,...saved};
   }
 
-  function entries({visible,order,pieces={}}) {
+  function entries({visible,order,pieces={},imports}) {
+    visible=[...visible,...(imports?.review||[])];
     const byId = new Map(visible.map((clip,i)=>[clip.id,i]));
     return (order ?? visible.map(clip=>clip.id)).map(id=>{
       const piece=pieces[id];
@@ -33,7 +34,7 @@ module.exports = function timeline(root, codeRoot=root) {
   }
 
   function compile(state) {
-    const {film,visible,edits}=state;
+    const edits=state.edits,visible=[...state.visible,...(state.imports?.review||[])],film={...state.film,plan:[...state.film.plan,...(state.imports?.plan||[])]};
     const plan = [];
     const clips = [];
     const mapping = [];
@@ -49,7 +50,7 @@ module.exports = function timeline(root, codeRoot=root) {
       const from = edit?.from ?? first;
       const to = edit?.to ?? last;
       const omit = edit?.omit ?? false;
-      clips.push({id,mediaIndex:segment.index,sourceId:clip.id,scene:clip.scene,place:clip.place,sourceStart:clip.start,
+      clips.push({id,mediaIndex:segment.index,sourceKey:segment.sourceKey,sourceId:clip.id,scene:clip.scene,place:clip.place,sourceStart:clip.start,
         length,first,last,from,to,omit,time:duration});
       if (!omit) mapping.push({first:segment.filmTime+from,last:segment.filmTime+to,time:duration});
       if (omit) continue;
@@ -76,7 +77,7 @@ module.exports = function timeline(root, codeRoot=root) {
 
   async function snapshot() {
     const data = await load();
-    if (!Object.keys(data.edits).length && !data.order) return null;
+    if (!Object.keys(data.edits).length && !data.order && !data.imports) return null;
     const {film,duration,retime} = compile(data);
     const [chapters,cues] = await Promise.all(['chapters.json','cues.json'].map(name=>read(path.join(run,name))));
     const retimedChapters = [];
@@ -89,6 +90,7 @@ module.exports = function timeline(root, codeRoot=root) {
     }
     return {
       plan:Buffer.from(JSON.stringify(film)),
+      sources:await sources(data),
       chapters:retimedChapters,
       cues:cues.map(([start,length,bpm,musicId],i)=>[retime(start),length,bpm,musicId??i+1]).filter(([start])=>start<duration),
     };
@@ -112,7 +114,7 @@ module.exports = function timeline(root, codeRoot=root) {
       if (state.revision!==input.revision) {
         throw Object.assign(new Error('Tidslinjen har ändrats. Ladda om sidan innan du sparar.'),{status:409});
       }
-      const checkpoint = () => JSON.parse(JSON.stringify({edits:state.edits,order:state.order,pieces:state.pieces}));
+      const checkpoint = () => JSON.parse(JSON.stringify({edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports}));
       const previous = checkpoint();
       state.undo ??= [];
       state.redo ??= [];
@@ -126,8 +128,20 @@ module.exports = function timeline(root, codeRoot=root) {
         if (destination.length>50) destination.shift();
         state.edits=restored.edits;
         state.order=restored.order;
-        state.pieces=restored.pieces;
+        state.pieces=restored.pieces;state.imports=restored.imports;
       } else {
+      if(input.mediaImport){
+       const inventory=await sources(state),known=new Set(inventory.map(c=>c.file));
+       const selected=input.mediaImport.clips.map((c,i)=>({c,i})).filter(({c})=>!known.has(c.file));
+       if(!selected.length)throw Object.assign(Error('Alla filmer i mappen finns redan i projektet.'),{status:400});
+       const previousOrder=entries(state).map(e=>e.id);state.imports??={sources:[],plan:[],review:[]};
+       let time=Math.max(0,...[...state.film.plan,...state.imports.plan].map(s=>s.filmTime+s.end-s.start));
+       let id=Math.max(-1,...state.visible.map(c=>c.id),...state.imports.review.map(c=>c.id))+1;const added=[];
+       for(const {c,i} of selected){const index=inventory.length+added.length,sourceKey=randomUUID();added.push({...c,sourceKey});
+        for(const segment of input.mediaImport.plan.filter(s=>s.index===i)){const item={...segment,index,sourceKey,filmTime:time};state.imports.plan.push(item);state.imports.review.push({id,start:item.start,end:item.end,timeline:time,scene:item.scene,excluded:false});previousOrder.push(id++);time+=item.end-item.start;}
+       }
+       state.imports.sources.push(...added);state.order=previousOrder;
+      }else{
       const changes=input.batch ?? [input];
       if(!Array.isArray(changes)||changes.length<1||changes.length>400||new Set(changes.map(c=>c?.id)).size!==changes.length)throw Object.assign(new Error('Ogiltig grupp av klippändringar.'),{status:400});
       const isBatch=Boolean(input.batch);
@@ -172,6 +186,7 @@ module.exports = function timeline(root, codeRoot=root) {
         else state.edits[input.id]={from,to,omit:input.omit};
       }
       }
+      }
       state.undo.push(previous);
       if (state.undo.length>50) state.undo.shift();
       state.redo=[];
@@ -179,7 +194,7 @@ module.exports = function timeline(root, codeRoot=root) {
       const next = describe(state);
       if (!next.duration) throw Object.assign(new Error('Behåll minst ett klipp.'),{status:400});
       state.revision++;
-      await fs.writeFile(pending,JSON.stringify({revision:state.revision,edits:state.edits,order:state.order,pieces:state.pieces,undo:state.undo,redo:state.redo}),{flag:'wx'});
+      await fs.writeFile(pending,JSON.stringify({revision:state.revision,edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,undo:state.undo,redo:state.redo}),{flag:'wx'});
       await fs.rename(pending,editFile);
       return {...next,revision:state.revision};
     } finally {
@@ -216,12 +231,15 @@ module.exports = function timeline(root, codeRoot=root) {
     }
     let input;
     try { input=JSON.parse(body); } catch { return send(400,{error:'Ogiltig klippändring.'}); }
-    if (!input || !Number.isInteger(input.revision) || (input.batch!==undefined ? (!Array.isArray(input.batch)||input.history!==undefined) : (input.history === undefined ? !Number.isInteger(input.id) : !['undo','redo'].includes(input.history)))) return send(400,{error:'Ogiltig klippändring.'});
+    if (!input || input.mediaImport!==undefined || !Number.isInteger(input.revision) || (input.batch!==undefined ? (!Array.isArray(input.batch)||input.history!==undefined) : (input.history === undefined ? !Number.isInteger(input.id) : !['undo','redo'].includes(input.history)))) return send(400,{error:'Ogiltig klippändring.'});
     try { return send(200,await save(input)); }
     catch (error) { if (error.status) return send(error.status,{error:error.message}); throw error; }
   }
 
-  return {handle,snapshot};
+  async function sources(state){state??=await load();return [...await read(path.join(root,'alperna-engine','clips.json')),...(state.imports?.sources||[])];}
+  async function importMedia(mediaImport,revision){return save({mediaImport,revision});}
+  async function source(index){const state=await load();if(![...state.film.plan,...(state.imports?.plan||[])].some(s=>s.index===index))return null;return (await sources(state))[index];}
+  return {handle,snapshot,sources,source,importMedia};
 };
 
 
@@ -273,7 +291,7 @@ module.exports.projects=function(root,{probe,chooseFolder}={}){
   }finally{managing=false;}
  }
  let importing=false,picking=false;
- async function create(input){
+ async function create(input,{prepareOnly=false}={}){
   if(importing)throw Error('Ett projekt importeras redan. Vänta tills det är klart.');
   if(!input||typeof input.name!=='string'||!input.name.trim()||input.name.length>100||/[\x00-\x1f]/.test(input.name)||typeof input.source!=='string'||typeof input.instructions!=='string'||input.instructions.length>7800||!Number.isFinite(input.minutes)||input.minutes<1||input.minutes>600)throw Error('Ange projektnamn, källmapp, önskad längd (1–600 minuter) och klippdirektiv.');
   importing=true;
@@ -303,6 +321,7 @@ module.exports.projects=function(root,{probe,chooseFolder}={}){
      if(plan.length>20000)throw Error('För mycket material i ett projekt. Välj en mindre mapp.');
     }
    }
+   if(prepareOnly)return {clips,plan,review};
    await fs.mkdir(home,{recursive:true});
    const id=randomUUID(),staging=path.join(home,'.import-'+id),dir=path.join(home,id),run=path.join(staging,'tmp','alperna-app-run');
    const meta={schema:1,id,name:input.name.trim(),created:new Date().toISOString(),source,minutes:input.minutes,files:clips.length,duration:time};
@@ -326,11 +345,12 @@ module.exports.projects=function(root,{probe,chooseFolder}={}){
     if(picking)return send(409,{error:'Mappväljaren är redan öppen.'});picking=true;
     try{return send(200,{source:await chooseFolder()});}finally{picking=false;}
    }
-   if(!['/projekt','/projekt/spara','/projekt/radera','/projekt/aterstall'].includes(route))return send(404,{error:'Sidan hittades inte.'});
+   if(!['/projekt','/projekt/spara','/projekt/radera','/projekt/aterstall','/projekt/media'].includes(route))return send(404,{error:'Sidan hittades inte.'});
    req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(body.length>16000)return send(413,{error:'För stor begäran.'});}
+   if(route==='/projekt/media'){const input=JSON.parse(body),dir=await resolve(input.id);if(!Number.isInteger(input.revision))throw Error('Ogiltig projektversion.');const media=await create({name:'Mediaimport',source:input.source,minutes:1,instructions:''},{prepareOnly:true});return send(200,await module.exports(dir).importMedia(media,input.revision));}
    if(route!=='/projekt')return send(200,await manage(route.split('/').at(-1),JSON.parse(body)));
    return send(201,await create(JSON.parse(body)));
-  }catch(e){return send(400,{error:e.message});}
+  }catch(e){return send(e.status||400,{error:e.message});}
  }
  return {resolve,list,create,manage,handle};
 };

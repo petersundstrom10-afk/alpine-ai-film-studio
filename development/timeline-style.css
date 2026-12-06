@@ -6,3 +6,7 @@ dialog{background:#15221b;color:#edf2ed;border:1px solid #53675d;border-radius:1
 
 
 #projectsDialog{width:min(720px,94vw);max-height:88vh;overflow:auto;background:#18231f;color:#eef6ef;border:1px solid #53675d;border-radius:12px;padding:24px}#newProject{display:grid;gap:12px}#newProject label{display:grid;gap:6px}#newProject input{font:inherit;padding:9px;background:#101b16;color:#fff;border:1px solid #53675d;border-radius:6px}#projectList{display:grid;gap:8px;margin:16px 0}#projectList a{color:#d8edb5;padding:8px}#projectsDialog p{font-size:13px;line-height:1.5}
+
+header{flex-wrap:wrap;gap:12px}#deleteProjectButton,#confirmDeleteProject{color:#ffd2c9;border-color:#956358}#deleteProjectDialog{max-width:500px;background:#18231f;color:#eef6ef;border:1px solid #53675d;border-radius:12px;padding:24px}
+
+#mediaDialog{max-width:620px;background:#18231f;color:#eef6ef;border:1px solid #53675d;border-radius:12px;padding:24px}#mediaDialog input{display:block;width:100%;margin:12px 0;padding:10px;font:inherit;background:#101b16;color:#fff;border:1px solid #53675d}
