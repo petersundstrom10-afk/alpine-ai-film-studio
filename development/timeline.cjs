@@ -1,11 +1,211 @@
 const fs = require('node:fs/promises');
-const {randomUUID} = require('node:crypto');
+const {randomUUID,createHash} = require('node:crypto');
 const path = require('node:path');
+const gpsOverlays=(function(){const module={exports:{}};
+'use strict';
+// Derived solely from camera GPS fixes. No model guesses or network lookups.
+const finite=Number.isFinite;
+const radians=x=>x*Math.PI/180;
+function distance(a,b){
+ const dlat=radians(b.lat-a.lat),dlon=radians(b.lon-a.lon);
+ const h=Math.sin(dlat/2)**2+Math.cos(radians(a.lat))*Math.cos(radians(b.lat))*Math.sin(dlon/2)**2;
+ return 6371*2*Math.atan2(Math.sqrt(Math.max(0,Math.min(1,h))),Math.sqrt(Math.max(0,1-h)));
+}
+function valid(f){return f&&finite(f.t)&&f.t>=0&&finite(f.lat)&&finite(f.lon)&&Math.abs(f.lat)<=90&&Math.abs(f.lon)<=180&&(f.lat!==0||f.lon!==0)&&finite(f.utc);}
+function key(s){return JSON.stringify([s.index,s.sourceKey??null,s.start,s.end]);}
+function prepare(fixes){return fixes.filter(valid).sort((a,b)=>a.t-b.t).filter((f,i,a)=>!i||f.t>a[i-1].t);}
+// A caption is selected again when the editor trims or splits a clip.
+function captionForCut(labels, from, to) {
+ const first=labels.findIndex(label=>label.to>from+.25 && label.from<to-.25);
+ if(first<0)return {place:null,placeAt:.25,placeUntil:0};
+ const label=labels[first], start=Math.max(from+.25,label.from);
+ let end=label.to;
+ for(let i=first+1;i<labels.length && labels[i].from<=end+.001 && end<start+5.8;i++)end=labels[i].to;
+ end=Math.min(to-.25,start+5.8,end);
+ return {place:end>start?label.text:null,placeAt:start-from,placeUntil:end-from};
+}
+function labelAt(current,places){
+ let best=2.5,name='';
+ for(const p of places){const km=distance(current,p);if(km<best){best=km;name=p.name;}}
+ const parts=[];if(name)parts.push(name);
+ if(finite(current.alt)&&current.alt>=-500&&current.alt<=10000)parts.push(Math.round(current.alt)+' m ö.h.');
+ return parts.join(' · ');
+}
+function segment(s,fixes,places,{threshold=80}={}){
+ if(!finite(threshold)||threshold<0||threshold>180)throw Error('Ogiltig hastighetsgräns.');
+ const speed=[],inside=fixes.filter(f=>f.t>=s.start&&f.t<s.end);
+ let holdUntil=-Infinity;
+ for(let i=1;i<fixes.length;i++){
+  const a=fixes[i-1],b=fixes[i],dt=(b.utc-a.utc)/1000,mediaDt=b.t-a.t;
+  if(a.t>=s.end)break;
+  if(b.t<=s.start-3)continue;
+  if(dt<.7||dt>3||mediaDt<.7||mediaDt>3||Math.abs(dt-mediaDt)>.25){holdUntil=-Infinity;continue;}
+  const kph=distance(a,b)*3600/dt;
+  if(!finite(kph)||kph>180){holdUntil=-Infinity;continue;}
+  if(kph>=threshold)holdUntil=b.t+3;
+  const from=Math.max(s.start,a.t),to=Math.min(s.end,b.t,holdUntil);
+  if(to>from)speed.push({from:from-s.start,to:to-s.start,speed:Math.round(kph),display:String(Math.round(kph))});
+ }
+ const labels=[];
+ if(inside.length>1){
+  const south=inside.reduce((v,p)=>Math.min(v,p.lat),90)-.025,north=inside.reduce((v,p)=>Math.max(v,p.lat),-90)+.025;
+  const nearby=places.filter(p=>p&&typeof p.name==='string'&&finite(p.lon)&&p.lat>=south&&p.lat<=north);
+  for(let i=1;i<inside.length;i++){
+   const prev=inside[i-1],next=inside[i],gap=next.t-prev.t,dt=(next.utc-prev.utc)/1000;
+   if(gap>3||dt<=0||Math.abs(dt-gap)>.25)continue;
+   const text=labelAt(prev,nearby);
+   if(!text)continue;
+   const last=labels.at(-1),start=prev.t-s.start,end=next.t-s.start;
+   if(last&&last.text===text&&Math.abs(last.to-start)<.001)last.to=end;
+   else labels.push({from:start,to:end,text});
+  }
+ }
+ return {speed,labels,...captionForCut(labels,0,s.end-s.start),fixes:inside.length};
+}
+function trim(segment,from,to){
+ const speed=(segment.speed||[]).flatMap(p=>{const a=Math.max(p.from,from),b=Math.min(p.to,to);return b>a?[{...p,from:a-from,to:b-from}]:[];});
+ if(segment.labels)return {speed,...captionForCut(segment.labels,from,to)};
+ const begin=segment.placeAt??.25,end=segment.placeUntil??Math.min(segment.end-segment.start-.25,begin+5.8);
+ const placeAt=Math.max(0,begin-from),placeUntil=Math.min(to-from,end-from);
+ return {speed,place:segment.place&&placeUntil>placeAt?segment.place:null,placeAt,placeUntil};
+}
+module.exports={key,prepare,segment,trim,distance};
+
+return module.exports;})();
+const gpsService=(function(){const module={exports:{}};
+'use strict';
+const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto'),{promisify}=require('node:util');
+const execFile=promisify(require('node:child_process').execFile);
+const overlays=(function(){const module={exports:{}};
+'use strict';
+// Derived solely from camera GPS fixes. No model guesses or network lookups.
+const finite=Number.isFinite;
+const radians=x=>x*Math.PI/180;
+function distance(a,b){
+ const dlat=radians(b.lat-a.lat),dlon=radians(b.lon-a.lon);
+ const h=Math.sin(dlat/2)**2+Math.cos(radians(a.lat))*Math.cos(radians(b.lat))*Math.sin(dlon/2)**2;
+ return 6371*2*Math.atan2(Math.sqrt(Math.max(0,Math.min(1,h))),Math.sqrt(Math.max(0,1-h)));
+}
+function valid(f){return f&&finite(f.t)&&f.t>=0&&finite(f.lat)&&finite(f.lon)&&Math.abs(f.lat)<=90&&Math.abs(f.lon)<=180&&(f.lat!==0||f.lon!==0)&&finite(f.utc);}
+function key(s){return JSON.stringify([s.index,s.sourceKey??null,s.start,s.end]);}
+function prepare(fixes){return fixes.filter(valid).sort((a,b)=>a.t-b.t).filter((f,i,a)=>!i||f.t>a[i-1].t);}
+// A caption is selected again when the editor trims or splits a clip.
+function captionForCut(labels, from, to) {
+ const first=labels.findIndex(label=>label.to>from+.25 && label.from<to-.25);
+ if(first<0)return {place:null,placeAt:.25,placeUntil:0};
+ const label=labels[first], start=Math.max(from+.25,label.from);
+ let end=label.to;
+ for(let i=first+1;i<labels.length && labels[i].from<=end+.001 && end<start+5.8;i++)end=labels[i].to;
+ end=Math.min(to-.25,start+5.8,end);
+ return {place:end>start?label.text:null,placeAt:start-from,placeUntil:end-from};
+}
+function labelAt(current,places){
+ let best=2.5,name='';
+ for(const p of places){const km=distance(current,p);if(km<best){best=km;name=p.name;}}
+ const parts=[];if(name)parts.push(name);
+ if(finite(current.alt)&&current.alt>=-500&&current.alt<=10000)parts.push(Math.round(current.alt)+' m ö.h.');
+ return parts.join(' · ');
+}
+function segment(s,fixes,places,{threshold=80}={}){
+ if(!finite(threshold)||threshold<0||threshold>180)throw Error('Ogiltig hastighetsgräns.');
+ const speed=[],inside=fixes.filter(f=>f.t>=s.start&&f.t<s.end);
+ let holdUntil=-Infinity;
+ for(let i=1;i<fixes.length;i++){
+  const a=fixes[i-1],b=fixes[i],dt=(b.utc-a.utc)/1000,mediaDt=b.t-a.t;
+  if(a.t>=s.end)break;
+  if(b.t<=s.start-3)continue;
+  if(dt<.7||dt>3||mediaDt<.7||mediaDt>3||Math.abs(dt-mediaDt)>.25){holdUntil=-Infinity;continue;}
+  const kph=distance(a,b)*3600/dt;
+  if(!finite(kph)||kph>180){holdUntil=-Infinity;continue;}
+  if(kph>=threshold)holdUntil=b.t+3;
+  const from=Math.max(s.start,a.t),to=Math.min(s.end,b.t,holdUntil);
+  if(to>from)speed.push({from:from-s.start,to:to-s.start,speed:Math.round(kph),display:String(Math.round(kph))});
+ }
+ const labels=[];
+ if(inside.length>1){
+  const south=inside.reduce((v,p)=>Math.min(v,p.lat),90)-.025,north=inside.reduce((v,p)=>Math.max(v,p.lat),-90)+.025;
+  const nearby=places.filter(p=>p&&typeof p.name==='string'&&finite(p.lon)&&p.lat>=south&&p.lat<=north);
+  for(let i=1;i<inside.length;i++){
+   const prev=inside[i-1],next=inside[i],gap=next.t-prev.t,dt=(next.utc-prev.utc)/1000;
+   if(gap>3||dt<=0||Math.abs(dt-gap)>.25)continue;
+   const text=labelAt(prev,nearby);
+   if(!text)continue;
+   const last=labels.at(-1),start=prev.t-s.start,end=next.t-s.start;
+   if(last&&last.text===text&&Math.abs(last.to-start)<.001)last.to=end;
+   else labels.push({from:start,to:end,text});
+  }
+ }
+ return {speed,labels,...captionForCut(labels,0,s.end-s.start),fixes:inside.length};
+}
+function trim(segment,from,to){
+ const speed=(segment.speed||[]).flatMap(p=>{const a=Math.max(p.from,from),b=Math.min(p.to,to);return b>a?[{...p,from:a-from,to:b-from}]:[];});
+ if(segment.labels)return {speed,...captionForCut(segment.labels,from,to)};
+ const begin=segment.placeAt??.25,end=segment.placeUntil??Math.min(segment.end-segment.start-.25,begin+5.8);
+ const placeAt=Math.max(0,begin-from),placeUntil=Math.min(to-from,end-from);
+ return {speed,place:segment.place&&placeUntil>placeAt?segment.place:null,placeAt,placeUntil};
+}
+module.exports={key,prepare,segment,trim,distance};
+
+return module.exports;})();
+module.exports=function({root,codeRoot,load,sources,save,telemetry,run=execFile,timeoutMs}){
+ const file=path.join(root,'gps-status.json');let running=false,current=null;
+ function bounded(work, limit=timeoutMs??45000){return new Promise((resolve,reject)=>{
+  let settled=false;const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);error?reject(error):resolve(value);};
+  const timer=setTimeout(()=>{try{work.child?.kill('SIGKILL');}catch{}finish(Object.assign(Error('GPS-läsningen överskred tidsgränsen. Källfilen har inte ändrats.'),{code:'GPS_READ_TIMEOUT'}));},limit);
+  Promise.resolve(work).then(value=>finish(null,value),error=>finish(error));
+ });}
+ async function persist(){const pending=file+'.'+randomUUID()+'.tmp';try{await fs.writeFile(pending,JSON.stringify(current),{flag:'wx',mode:0o600});await fs.rename(pending,file);}finally{await fs.rm(pending,{force:true});}}
+ async function status(){if(current)return current;try{const prior=JSON.parse(await fs.readFile(file,'utf8'));return prior.state==='running'?{...prior,state:'interrupted',message:'GPS-läsningen avbröts. Tidigare sparade överlägg finns kvar. Du kan försöka igen.'}:prior;}catch(e){if(e.code==='ENOENT')return {state:'idle',message:'GPS har inte lästs för detta projekt.'};throw e;}}
+ async function start(revision,threshold=80){
+  if(running)throw Object.assign(Error('GPS-läsning pågår redan.'),{status:409});
+  running=true;
+  try{
+   const state=await load();if(state.revision!==revision)throw Object.assign(Error('Tidslinjen har ändrats. Ladda om och försök igen.'),{status:409});
+   if(!Number.isFinite(threshold)||threshold<0||threshold>180)throw Object.assign(Error('Välj en hastighetsgräns mellan 0 och 180 km/h.'),{status:400});
+   const reader=telemetry||require(path.join(codeRoot,'telemetri.cjs'));
+   const inventory=await sources(state),segments=[...state.film.plan,...(state.imports?.plan||[])];
+   const indices=[...new Set(segments.map(s=>s.index))];
+   current={state:'running',started:new Date().toISOString(),done:0,total:indices.length,withGps:0,errors:[],threshold,revision,message:'Läser kamerornas GPS-data…'};await persist();
+   const task=async()=>{
+    let places=[];
+    try{places=await bounded(reader.loadPlaces(codeRoot));if(!Array.isArray(places))throw Error('Ortslistan har ogiltigt format.');}
+    catch(e){places=[];current.errors.push({sourceName:'Ortslista',code:e.code||'PLACES_UNAVAILABLE',message:'Ortsnamn kan inte läsas. GPS-position, fart och höjd undersöks ändå.'});}
+    current.placesAvailable=places.length>0;
+    // Merge successful measurements only. Unreadable sources retain prior overlays.
+    const gps={...(state.gps||{})};let changed=0;
+    for(const index of indices){
+     const clip=inventory[index];current.sourceName=path.basename(clip?.file||String(index));await persist();
+     try{
+      if(!clip?.file)throw Error('Källfilen saknas i projektet.');
+      // Long DJI recordings can contain a timed metadata packet for every frame.
+      const duration=Number(clip.duration);
+      const limit=timeoutMs??Math.min(900000,Math.max(180000,Math.ceil((Number.isFinite(duration)?duration:150)*3000)));
+      const boundedRun=(command,args,options)=>bounded(run(command,args,{...options,timeout:limit,killSignal:'SIGKILL'}),limit);
+      const fixes=overlays.prepare(await bounded(reader.readFixes(boundedRun,path.join(codeRoot,'verktyg','exiftool-master','exiftool'),clip.file),limit));
+      if(!fixes.length){current.errors.push({sourceName:current.sourceName,message:'Inga användbara tidsatta GPS-punkter. Befintliga överlägg behålls.'});}
+      else {current.withGps++;for(const s of segments.filter(s=>s.index===index)){const data=overlays.segment(s,fixes,places,{threshold});if(data.fixes<2&&!data.speed.length)continue;gps[overlays.key(s)]={...data,threshold};changed++;}}
+     }catch(e){current.errors.push({sourceName:current.sourceName,code:e.code||null,message:e.killed?'GPS-läsningen tog för lång tid.':String(e.message).slice(0,500)});}
+     current.done++;current.message='GPS läst för '+current.done+' av '+current.total+' källfiler.';await persist();
+    }
+    if(changed){const result=await save({revision,gps});current.revision=result.revision;current.state='ready';current.message='GPS sparad för '+current.withGps+' av '+current.total+' källfiler. Överläggen kan ångras i ett steg.';}
+    else {current.state='no-data';current.message='Inga nya GPS-överlägg kunde skapas. Tidslinjen är oförändrad.';}
+    if(!places.length)current.message+=' Ortslistan saknas eller är tom; inga ortsnamn har gissats.';
+    current.finished=new Date().toISOString();await persist();
+   };
+   task().catch(async e=>{const committed=current.state==='ready';current.state=committed?'ready':'failed';current.message=committed?'GPS är sparad, men statusrapporten kunde inte sparas.':e.status===409?'Tidslinjen ändrades under GPS-läsningen. Inga nya överlägg har lagts till. Försök igen.':String(e.message);current.finished=new Date().toISOString();try{await persist();}catch{current.logWarning='Rapporten kunde inte sparas på disken.';}}).finally(()=>{running=false;});
+   return current;
+  }catch(e){running=false;throw e;}
+ }
+ return {status,start};
+};
+
+return module.exports;})();
 const read = async file => JSON.parse(await fs.readFile(file,'utf8'));
 
 module.exports = function timeline(root, codeRoot=root) {
   const run = path.join(root,'tmp','alperna-app-run');
   const editFile = path.join(run,'timeline-edits.json');
+  const gps=gpsService({root,codeRoot,load,sources,save});
   const lock = editFile + '.lock';
 
   async function load() {
@@ -47,7 +247,9 @@ module.exports = function timeline(root, codeRoot=root) {
     let duration = 0;
     for (const entry of entries(state)) {
       const {id,index}=entry;
-      const segment=film.plan[index];
+      const original=film.plan[index];
+      const measured=state.gps?.[gpsOverlays.key(original)];
+      const segment=measured?{...original,...measured}:original;
       const clip = visible[index];
       const length = Math.round((segment.end-segment.start)*25)/25;
       const first=entry.first ?? 0;
@@ -69,7 +271,8 @@ module.exports = function timeline(root, codeRoot=root) {
       const placeAt = Math.max(.25,placeFrom-from);
       const place = segment.place && placeFrom+5.8>from && placeAt<to-from-.25 ? segment.place : null;
       plan.push({...segment,start:segment.start+from,end:segment.start+to,filmTime:duration,
-        speed:speed.some(point=>point.speed>=90) ? speed : [],place,placeAt,reuse:false});
+        speed:measured?speed:(speed.some(point=>point.speed>=90) ? speed : []),place,placeAt,reuse:false,...(measured?gpsOverlays.trim(segment,from,to):{})});
+      clips.at(-1).gpsOverlay=measured?gpsOverlays.trim(segment,from,to):{speed:plan.at(-1).speed,place,placeAt,placeUntil:Math.min(to-from-.25,placeAt+5.8)};
       duration = Math.round((duration+to-from)*25)/25;
     }
     const retime = value => {
@@ -83,7 +286,7 @@ module.exports = function timeline(root, codeRoot=root) {
 
   async function snapshot() {
     const data = await load();
-    if (!Object.keys(data.edits).length && !data.order && !data.imports) return null;
+    if (!Object.keys(data.edits).length && !data.order && !data.imports && !data.gps) return null;
     const {film,duration,retime} = compile(data);
     const [chapters,cues] = await Promise.all(['chapters.json','cues.json'].map(name=>read(path.join(run,name))));
     const retimedChapters = [];
@@ -104,7 +307,7 @@ module.exports = function timeline(root, codeRoot=root) {
 
   function describe(state) {
     const {clips,duration} = compile(state);
-    return {revision:state.revision,clips,duration,canUndo:Boolean(state.undo?.length),canRedo:Boolean(state.redo?.length)};
+    return {revision:state.revision,gpsVersion:state.gps?createHash('sha256').update(JSON.stringify(state.gps)).digest('hex'):null,clips,duration,canUndo:Boolean(state.undo?.length),canRedo:Boolean(state.redo?.length)};
   }
 
   async function save(input,largeAI=false) {
@@ -120,7 +323,7 @@ module.exports = function timeline(root, codeRoot=root) {
       if (state.revision!==input.revision) {
         throw Object.assign(new Error('Tidslinjen har ändrats. Ladda om sidan innan du sparar.'),{status:409});
       }
-      const checkpoint = () => JSON.parse(JSON.stringify({edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,aiReview:state.aiReview}));
+      const checkpoint = () => JSON.parse(JSON.stringify({edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,gps:state.gps,aiReview:state.aiReview}));
       const previous = checkpoint();
       state.undo ??= [];
       state.redo ??= [];
@@ -134,9 +337,9 @@ module.exports = function timeline(root, codeRoot=root) {
         if (destination.length>50) destination.shift();
         state.edits=restored.edits;
         state.order=restored.order;
-        state.pieces=restored.pieces;state.imports=restored.imports;state.aiReview=restored.aiReview;
+        state.pieces=restored.pieces;state.imports=restored.imports;state.aiReview=restored.aiReview;state.gps=restored.gps;
       } else {
-      if(input.mediaImport){
+      if(input.gps){state.gps=input.gps;}else if(input.mediaImport){
        const inventory=await sources(state),known=new Set(inventory.map(c=>c.file));
        const selected=input.mediaImport.clips.map((c,i)=>({c,i})).filter(({c})=>!known.has(c.file));
        if(!selected.length)throw Object.assign(Error('Alla filmer i mappen finns redan i projektet.'),{status:400});
@@ -217,7 +420,7 @@ module.exports = function timeline(root, codeRoot=root) {
       const next = describe(state);
       if (!next.duration) throw Object.assign(new Error('Behåll minst ett klipp.'),{status:400});
       state.revision++;
-      await fs.writeFile(pending,JSON.stringify({revision:state.revision,edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,aiReview:state.aiReview,undo:state.undo,redo:state.redo}),{flag:'wx'});
+      await fs.writeFile(pending,JSON.stringify({revision:state.revision,edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,gps:state.gps,aiReview:state.aiReview,undo:state.undo,redo:state.redo}),{flag:'wx'});
       await fs.rename(pending,editFile);
       return {...next,revision:state.revision};
     } finally {
@@ -228,6 +431,15 @@ module.exports = function timeline(root, codeRoot=root) {
   }
 
   async function handle(req,send,route) {
+    if(route==='/tidslinje/gps'){
+      if(req.method==='GET')return send(200,await gps.status());
+      if(req.method!=='POST')return send(405,{error:'Metoden stöds inte.'});
+      if(req.headers.origin!==`http://${req.headers.host}`)return send(403,{error:'Ogiltigt ursprung.'});
+      let body='';req.setEncoding('utf8');for await(const chunk of req){body+=chunk;if(body.length>1024)return send(413,{error:'För stor begäran.'});}
+      let input;try{input=JSON.parse(body);}catch{return send(400,{error:'Ogiltig GPS-begäran.'});}
+      if(!Number.isInteger(input?.revision))return send(400,{error:'Ogiltig tidslinjeversion.'});
+      try{return send(202,await gps.start(input.revision,input.threshold));}catch(e){return send(e.status||500,{error:e.message});}
+    }
     if (req.method==='GET' && route==='/tidslinje') return send(200,await fs.readFile(path.join(codeRoot,'timeline.html'),'utf8'),'text/html');
     if (req.method==='GET' && route==='/tidslinje.js') return send(200,await fs.readFile(path.join(codeRoot,'timeline.js'),'utf8'),'text/javascript');
     if(route==='/tidslinje/vy'){
@@ -255,7 +467,7 @@ module.exports = function timeline(root, codeRoot=root) {
     }
     let input;
     try { input=JSON.parse(body); } catch { return send(400,{error:'Ogiltig klippändring.'}); }
-    if (!input || input.mediaImport!==undefined || !Number.isInteger(input.revision) || (input.batch!==undefined ? (!Array.isArray(input.batch)||input.history!==undefined) : (input.history === undefined ? !Number.isInteger(input.id) : !['undo','redo'].includes(input.history)))) return send(400,{error:'Ogiltig klippändring.'});
+    if (!input || input.mediaImport!==undefined || input.gps!==undefined || !Number.isInteger(input.revision) || (input.batch!==undefined ? (!Array.isArray(input.batch)||input.history!==undefined) : (input.history === undefined ? !Number.isInteger(input.id) : !['undo','redo'].includes(input.history)))) return send(400,{error:'Ogiltig klippändring.'});
     try { return send(200,await save(input)); }
     catch (error) { if (error.status) return send(error.status,{error:error.message}); throw error; }
   }

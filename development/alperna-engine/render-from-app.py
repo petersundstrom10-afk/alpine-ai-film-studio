@@ -3,7 +3,38 @@ import json
 import os
 import pathlib
 import subprocess
-from graphics import subtitle
+from graphics import subtitle as legacy_subtitle
+
+def subtitle(segment, number, directory):
+    # Legacy graphics.py reuses its segment number inside the needle loop.
+    # Isolate output per segment so concurrent renders cannot overwrite captions.
+    folder = directory / f'overlay-{number:06}'
+    folder.mkdir(exist_ok=True)
+    name = legacy_subtitle(segment, number, folder)
+    if not name:
+        return None
+    target = folder / name
+    until = segment.get('placeUntil')
+    if until is not None:
+        def seconds(value):
+            hours, minutes, seconds_part = value.split(':')
+            return int(hours) * 3600 + int(minutes) * 60 + float(seconds_part)
+        def stamp(value):
+            ticks = max(0, round(value * 100))
+            return f'{ticks//360000}:{ticks//6000%60:02}:{ticks//100%60:02}.{ticks%100:02}'
+        lines = []
+        for line in target.read_text().splitlines():
+            if line.startswith('Dialogue: '):
+                fields = line.split(',', 9)
+                if len(fields) == 10 and fields[3] == 'Place':
+                    end = min(seconds(fields[2]), until)
+                    if end <= seconds(fields[1]):
+                        continue
+                    fields[2] = stamp(end)
+                    line = ','.join(fields)
+            lines.append(line)
+        target.write_text('\n'.join(lines) + '\n')
+    return str(target.relative_to(directory))
 
 source_work=pathlib.Path(__file__).parent
 work=pathlib.Path(os.environ.get('BRA_GRUS_RUN',source_work))
@@ -52,7 +83,7 @@ def segment_key(segments,index):
     segment=segments[index]
     place=segment.get('place')
     return json.dumps([segment['index'],segment['start'],segment['end'],segment.get('rotation'),
-                       segment.get('speed'),place,segment.get('placeAt',.25) if place else None,
+                       segment.get('speed'),place,segment.get('placeAt',.25) if place else None,segment.get('placeUntil') if place else None,
                        fade_edges(segments,index)],sort_keys=True)
 
 reuse_segments={}
