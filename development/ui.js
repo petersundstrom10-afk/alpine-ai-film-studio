@@ -18,7 +18,8 @@ function previewSequence(state){
 }
 const video=$('video');
 let previewMode='direct';
-const direct=new DirectTimelinePlayer(video,{url:(index,key)=>api.base+'/tidslinje/forhandsfilm/kalla/'+index+(key?'/'+key:''),onTime:time=>{head=time;paintHead();},onStatus:message=>{$('previewNotice').textContent=message;},onPlaying:playing=>{$('directPlay').textContent=playing?'Pausa':'Spela tidslinjen';}});
+function showPlaybackState(playing){const button=$('directPlay');button.setAttribute('data-playing',String(playing));button.setAttribute('aria-label',playing?'Pausa tidslinjen':'Spela tidslinjen');button.title=playing?'Pausa tidslinjen':'Spela tidslinjen';$('playbackLabel').textContent=playing?'Pausa':'Spela';}
+const direct=new DirectTimelinePlayer(video,{url:(index,key)=>api.base+'/tidslinje/forhandsfilm/kalla/'+index+(key?'/'+key:''),onTime:time=>{head=time;paintHead();},onStatus:message=>{$('previewNotice').textContent=message;},onPlaying:showPlaybackState});
 direct.enable();
 function pausePlayback(){if(previewMode==='direct')direct.pause();else video.pause();}
 function directMode(){previewMode='direct';direct.enable();$('previewPlaceholder').hidden=true;direct.setState(displayState(),head);$('directPlay').hidden=false;}

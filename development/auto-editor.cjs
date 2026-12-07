@@ -119,8 +119,8 @@ module.exports=function createAutoEditor(root,codeRoot,timeline,hooks={}){
   }else{
    const budget=Math.floor(policy.targetSeconds*25)/25;chosen=new Map();let remaining=budget;
    for(const item of [...evidence].filter(e=>e.analysis.keep).sort((a,b)=>b.analysis.score-a.analysis.score||a.clipId-b.clipId)){
-    const length=Math.floor(Math.min(item.analysis.to-item.analysis.from,remaining)*25)/25;if(length<.2)continue;
-    chosen.set(item.clipId,{from:item.analysis.from,to:Math.round((item.analysis.from+length)*25)/25});remaining=Math.round((remaining-length)*25)/25;
+    const length=Math.ceil((item.analysis.to-item.analysis.from)*25-1e-8)/25;if(length<.2||length>remaining)continue;
+    chosen.set(item.clipId,{from:item.analysis.from,to:item.analysis.to});remaining=Math.round((remaining-length)*25)/25;
    }
   }
   if(!chosen.size)throw Error('Bildanalysen gav inget användbart filmurval. Tidslinjen är oförändrad.');

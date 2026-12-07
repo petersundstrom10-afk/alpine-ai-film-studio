@@ -19,11 +19,16 @@ const parse=(prompt,marker)=>JSON.parse(prompt.split('\n'+marker+'\n')[1].split(
   if(prompt.startsWith('HELHETSURVAL_GRUPPERING'))return {assignments:parse(prompt,'KLIPP_JSON').map(r=>({id:r.id,theme:r.observations.startsWith('Väg')?'väg':r.id===8?'berg':'stad',priority:1,reason:'Synthetic content comparison'}))};
   return {summary:'Fördelar tiden mellan väg, berg och stad.',themes:parse(prompt,'GRUPPER_JSON').map(g=>({theme:g.theme,weight:1,reason:'Varierat innehåll enligt testregistret'}))};};
  const result=await plan(evidence,clips,'Prioritera variation',60,{ask,check(){},update:async x=>updates.push(x),save:async(n,d)=>saved[n]=d,dir:'/tmp'});
- assert.equal(textCalls,2);assert.equal(result.chosen.size,3);assert.ok(result.chosen.has(8));assert.ok(result.chosen.has(-5));
- assert.equal(result.report.groups.reduce((n,g)=>n+g.usedSeconds,0),60);
- assert.deepEqual(result.report.selection.map(x=>x.id),[0,8,-5]); // Preserve existing timeline order, not numeric ID.
+ assert.equal(textCalls,2);assert.equal(result.chosen.size,1);
+ assert.equal(result.report.groups.reduce((n,g)=>n+g.usedSeconds,0),40);
+ assert.deepEqual([...result.chosen.values()],[{from:2,to:42}]);
+ assert.equal(result.report.unusedSeconds,20);assert.equal(result.report.selectionPolicy,'whole-proposed-excerpts');
  assert.equal(saved['global-plan.json'].basis,'comparison-of-sampled-image-descriptions');
- assert.ok(result.report.groups.every(g=>g.usedSeconds<=g.budgetSeconds));
+ // Three complete 20-second excerpts can express the intended diversity within 60 seconds.
+ const shorter=evidence.map(e=>({...e,analysis:{...e.analysis,to:22}}));
+ const diverse=await plan(shorter,clips,'Prioritera variation',60,{ask,check(){},update:async()=>{},save:async()=>{},dir:'/tmp'});
+ assert.deepEqual(diverse.report.selection.map(x=>x.id),[0,8,-5]); // Preserve timeline order, including split IDs.
+ assert.ok(diverse.report.groups.every(g=>g.usedSeconds<=g.budgetSeconds));
  const late=await plan(evidence.slice(0,8),clips.slice(0,8),'Prioritera variation',80,{ask:async(p)=>globalReply(p),check(){},update:async()=>{},save:async()=>{},dir:'/tmp'});
  assert.ok(late.report.selection[1].id>0);assert.equal(late.report.selection.length,2);
  // A batch boundary must not prevent group reconciliation or omit any candidate.
@@ -40,7 +45,7 @@ const parse=(prompt,marker)=>JSON.parse(prompt.split('\n'+marker+'\n')[1].split(
   const localModel=async(p,images)=>images.length?{score:.8,keep:true,from:2,to:42,observations:'Synthetic observations',reason:'Synthetic reason',imageIndices:[0,1,2]}:globalReply(p);
   const a=await fixture();let editor;
   editor=require('./dialog.cjs').createAutoEditor(a.dir,root,a.timeline,{extract,model:async(p,images)=>{if(!images.length){const s=await editor.status();assert.ok(['grouping','planning'].includes(s.phase));assert.equal(s.remainingSeconds,null);}return localModel(p,images);}});
-  await editor.start(0,{minutes:1,scope:'all'});await editor.finished();let st=await editor.status();assert.equal(st.state,'ready',st.message);assert.ok(st.globalPlan);assert.equal((await state(a.timeline)).duration,60);
+  await editor.start(0,{minutes:1,scope:'all'});await editor.finished();let st=await editor.status();assert.equal(st.state,'ready',st.message);assert.ok(st.globalPlan);assert.equal((await state(a.timeline)).duration,40);
   let colors;await a.timeline.handle({method:'GET'},(_,x)=>colors=x,'/tidslinje/farg');assert.equal(colors.metrics.analyzed,150);assert.equal(colors.metrics.unassessed,0);
   const req=Object.assign(Readable.from([JSON.stringify({revision:1,history:'undo'})]),{method:'PUT',headers:{host:'x',origin:'http://x'}});await a.timeline.handle(req,c=>assert.equal(c,200),'/tidslinje/data');assert.equal((await state(a.timeline)).duration,150);
   for(const mode of ['invalid','cancel','rules','source','revision']){

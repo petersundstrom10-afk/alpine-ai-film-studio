@@ -58,25 +58,41 @@ function allocate(groups, weights, targetFrames) {
 }
 
 function select(candidates, budgets) {
-  const selected = new Map();
+  const selected = new Map(),used=new Map(),sectionUsed=new Map();
+  // Keep the proposed boundaries exactly. Charge rounded-up duration to avoid
+  // exceeding the hard total limit when a source endpoint is off the 25 fps grid.
+  const cost=c=>Math.ceil((c.to-c.from)*FPS-1e-8);
+  const eligible=c=>c.priority>0&&Number.isFinite(c.from)&&Number.isFinite(c.to)&&cost(c)>=5;
+  const sectionScale=Math.max(FPS*5,[...budgets.values()].reduce((a,b)=>a+b,0)/(new Set(candidates.map(c=>c.section)).size||1));
+  const utility=c=>(.8*c.priority+.2*c.score)/(1+(sectionUsed.get(c.section)||0)/sectionScale);
+  function keep(c){const length=cost(c);selected.set(c.id,{from:c.from,to:c.to});used.set(c.theme,(used.get(c.theme)||0)+length);sectionUsed.set(c.section,(sectionUsed.get(c.section)||0)+length);return length;}
   for (const [theme,budget] of budgets) {
     let remaining = budget;
-    const pool = candidates.filter(c => c.theme === theme && c.priority > 0), sectionUsed = new Map();
-    // Prefer strong footage, with diminishing returns for the same part of the trip.
-    const sectionCount = new Set(pool.map(c => c.section)).size || 1;
-    const sectionScale = Math.max(FPS * 5,budget / sectionCount);
+    const pool = candidates.filter(c => c.theme === theme && eligible(c));
+    // Theme budgets guide balance; they never manufacture a shorter excerpt.
     while (remaining >= 5 && pool.length) {
-      let best = 0, utility = -1;
+      let best = -1, value = -1;
       for (let i=0;i<pool.length;i++) {
-        const c = pool[i], quality = .8*c.priority + .2*c.score;
-        const value = quality / (1 + (sectionUsed.get(c.section)||0)/sectionScale);
-        if (value > utility) { best=i; utility=value; }
+        const c = pool[i];if(cost(c)>remaining)continue;
+        const next=utility(c);if(next>value){best=i;value=next;}
       }
-      const c = pool.splice(best,1)[0], length = Math.min(c.lengthFrames,remaining);
-      if (length < 5) continue;
-      selected.set(c.id,{from:c.from,to:(frames(c.from)+length)/FPS});
-      sectionUsed.set(c.section,(sectionUsed.get(c.section)||0)+length); remaining-=length;
+      if(best<0)break;
+      remaining-=keep(pool.splice(best,1)[0]);
     }
+  }
+  // Recover unused shares using complete excerpts only. Prefer underrepresented
+  // themes; zero-budget themes stay excluded. Total target remains a hard cap.
+  let remaining=[...budgets.values()].reduce((a,b)=>a+b,0)-[...used.values()].reduce((a,b)=>a+b,0);
+  const pool=candidates.filter(c=>!selected.has(c.id)&&eligible(c)&&(budgets.get(c.theme)||0)>0);
+  while(remaining>=5&&pool.length){
+    let best=-1,balance=-Infinity,value=-1;
+    for(let i=0;i<pool.length;i++){
+      const c=pool[i];if(cost(c)>remaining)continue;
+      const nextBalance=1-(used.get(c.theme)||0)/budgets.get(c.theme),nextValue=utility(c);
+      if(nextBalance>balance||nextBalance===balance&&nextValue>value){best=i;balance=nextBalance;value=nextValue;}
+    }
+    if(best<0)break;
+    remaining-=keep(pool.splice(best,1)[0]);
   }
   return selected;
 }
@@ -128,14 +144,15 @@ async function plan(evidence, clips, rules, targetSeconds, {ask, check, update, 
   const editorial=await askChecked(prompt,x=>validateWeights(x,groups));
   const budgets=allocate(groups,editorial.themes,Math.floor(targetSeconds*FPS));
   const chosen=select(candidates,budgets);
-  if (!chosen.size) throw Error('Helhetsurvalet gav inga giltiga klipp. Tidslinjen är oförändrad.');
+  if (!chosen.size) throw Error('Inget helt föreslaget utdrag ryms inom tidsgränsen. Öka önskad slutlängd. Tidslinjen är oförändrad.');
   const reasons=new Map(), allocation=editorial.themes.map(t=>({...t,budgetSeconds:budgets.get(t.theme)/FPS,
     usedSeconds:candidates.filter(c=>c.theme===t.theme&&chosen.has(c.id)).reduce((n,c)=>n+frames(chosen.get(c.id).to-chosen.get(c.id).from),0)/FPS}));
   for(const e of evidence){const c=assigned.get(e.clipId),t=allocation.find(t=>t.theme===c?.theme);
     reasons.set(e.clipId,!c?'Bildbedömningen föreslog att klippet väljs bort.':c.priority===0?'Helhetsjämförelse: '+c.reason:
       (chosen.has(e.clipId)?'Behållet':'Bortvalt')+' i helhetsurvalet · '+c.theme+'. '+c.reason+' Tidsfördelning: '+(t?.reason||'Ingen tid tilldelades gruppen.')+(chosen.has(e.clipId)?'':' Andra utdrag prioriterades inom tidsbudgeten.'));
   }
-  const result={basis:'comparison-of-sampled-image-descriptions',summary:editorial.summary,groups:allocation,
+  const selectedSeconds=[...chosen.values()].reduce((sum,c)=>sum+c.to-c.from,0);
+  const result={basis:'comparison-of-sampled-image-descriptions',selectionPolicy:'whole-proposed-excerpts',targetSeconds,selectedSeconds,unusedSeconds:Math.max(0,targetSeconds-selectedSeconds),summary:editorial.summary+' Hela föreslagna utdrag behålls inom den totala tidsgränsen; gruppandelarna är riktvärden. Inga nya klippunkter eller rörelser har analyserats i detta steg.',groups:allocation,
     candidates:candidates.length,selected:chosen.size,selection:clips.filter(c=>chosen.has(c.id)).map(c=>({id:c.id,...chosen.get(c.id)})),
     decisions:clips.map(c=>({id:c.id,reason:reasons.get(c.id)}))};
   await save('global-plan.json',result); await update({planningDone:1});
