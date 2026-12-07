@@ -3,7 +3,7 @@ const source=fs.readFileSync(__dirname+'/ui.js','utf8');
 const elements=new Map(),calls=[];
 const $=id=>{if(!elements.has(id))elements.set(id,{value:'',required:true,textContent:'',close(){this.closed=true;}});return elements.get(id);};
 let response={files:['/media/Åktur 1.mov','/media/Film 2.mp4']},fail=false;
-const context=vm.createContext({$,location:{},projectBase:'/session',currentProjectId:()=> 'project-a',controls(){},render(){},say(){},api:{state:{revision:7},adopt(value){this.state=value;}},projectRequest:async(route,body)=>{calls.push({route,body});if(fail)throw Error('Testfel vid import');return route==='/projekt/valj-filer'?response:{id:'project-b',revision:8};}});
+const context=vm.createContext({$,location:{},projectBase:'/session',currentProjectId:()=> 'project-a',controls(){},render(){},showImportWarnings(){},say(){},api:{state:{revision:7},adopt(value){this.state=value;}},projectRequest:async(route,body)=>{calls.push({route,body});if(fail)throw Error('Testfel vid import');return route==='/projekt/valj-filer'?response:{id:'project-b',revision:8};}});
 const handlers=source.split('\n').filter(line=>/^\$\('(chooseProjectFiles|chooseMediaFiles|newProject|importMedia|projectSource|mediaSource)'\)\./.test(line)||line.startsWith('function showSelectedFiles'));
 vm.runInContext('let newProjectFiles=[],extraMediaFiles=[],projectBusy=false,projectPicking=false,mediaBusy=false;\n'+handlers.join('\n'),context);
 (async()=>{
