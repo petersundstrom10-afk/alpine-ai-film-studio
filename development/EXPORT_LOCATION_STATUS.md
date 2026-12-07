@@ -1,0 +1,9 @@
+# 0.5.26 – choose export folder
+
+Exportera film opens a destination dialog: keep the current project's standard export location or choose another folder through macOS. An explicit Starta export launches the existing renderer with the captured timeline revision. Folder choice/cancellation alone does not start rendering. The yellow play/pause button is unchanged, as requested.
+
+A chosen folder is canonicalized, checked again before rendering and before copying, and identified by a server-issued token. Chosen-folder exports render on the original project disk, then copy the completed bytes to the chosen folder with COPYFILE_EXCL. This avoids the renderer's cross-device hard-link limitation without changing any encoding settings. A unique filename and exclusive copy protect existing files. Completion is reported only after copy and size validation. The render exit event starts delivery even with the browser tab closed; status polling also recovers pending delivery. OTA installation is blocked during an active copy. An interrupted or failed copy is reported as failed, not ready; the rendered staging copy is retained and its path is shown. No original media is changed or removed.
+
+Verified: real filesystem delivery with identical bytes; collisions; missing destination; interrupted copy state; revision/token/origin guards; copy concurrency; renderer-exit delivery and busy guard; default export; UI selection/cancel/start/error/project guards; project render snapshots; timeline integration; server project and camera routes; generated scripts and unchanged playback control. Renderer, native macOS picker, camera and ffprobe are simulated. No actual film encoding or second physical disk was tested in this environment. The native picker needs review on Peter's Mac.
+
+GPS, rendering quality, resolution, frame rate, audio encoding and AI selection are unchanged. Only the destination workflow is added.

@@ -4,9 +4,9 @@
   const telemetry = require('./telemetri.cjs');
   const {randomUUID} = require('node:crypto'), {pathToFileURL} = require('node:url');
   const run = promisify(execFile), root = __dirname, volume = path.dirname(root);
-  let activeMutations=0,projectOperation=false,activeAutoEdits=0,activeCamera=0;
+  let activeMutations=0,projectOperation=false,activeAutoEdits=0,activeCamera=0,activeDeliveries=0;
   const updates=require('./updates.cjs')(root,{isBusy:async()=>{
-    if(activeMutations||activeAutoEdits||activeCamera||job?.busy)return true;
+    if(activeMutations||activeAutoEdits||activeCamera||activeDeliveries||job?.busy)return true;
     // Detached renderers can outlive the app window. Do not replace their code.
     const processes=await run('/bin/ps',['-axo','command='],{maxBuffer:4e6});
     return processes.stdout.split('\n').some(line=>line.includes(path.join(root,'alperna-engine','render-from-app.py')));
@@ -423,7 +423,7 @@
   function context(id){
     if(!contexts.has(id))contexts.set(id,(async()=>{
       const dataRoot=await projects.resolve(id),timeline=require('./timeline.cjs')(dataRoot,root);
-      return {autoEditor:require('./dialog.cjs').createAutoEditor(dataRoot,root,timeline,{busy:delta=>{activeAutoEdits+=delta;}}),timeline,exportTimeline:require('./export-timeline.cjs')(dataRoot,timeline,root),previewFilm:require('./preview-film.cjs')(dataRoot,timeline,root),dialog:require('./dialog.cjs')(dataRoot,root),registerFile:path.join(dataRoot,'redigeringsregister.txt')};
+      return {autoEditor:require('./dialog.cjs').createAutoEditor(dataRoot,root,timeline,{busy:delta=>{activeAutoEdits+=delta;}}),timeline,exportTimeline:require('./export-timeline.cjs')(dataRoot,timeline,root,{busy:delta=>{activeDeliveries+=delta;}}),previewFilm:require('./preview-film.cjs')(dataRoot,timeline,root),dialog:require('./dialog.cjs')(dataRoot,root),registerFile:path.join(dataRoot,'redigeringsregister.txt')};
     })().catch(e=>{contexts.delete(id);throw e;}));
     return contexts.get(id);
   }
