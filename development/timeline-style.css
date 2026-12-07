@@ -22,3 +22,9 @@ body{font-size:14px;background:#101815}header{height:auto;min-height:82px;paddin
 
 /* Large, stable playback control. */
 button.playback-button{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-width:148px;min-height:60px;padding:10px 22px;background:#e6eea5;color:#18251c;border:1px solid #f1f5cc;border-radius:12px;font-size:18px;font-weight:650;box-shadow:0 2px 6px #0003}button.playback-button svg{width:34px;height:34px;fill:currentColor;flex:none}button.playback-button .pause-symbol{display:none}button.playback-button[data-playing="true"] .play-symbol{display:none}button.playback-button[data-playing="true"] .pause-symbol{display:block}button.playback-button:focus-visible{outline:3px solid white;outline-offset:3px}button.playback-button:disabled{opacity:.5}
+
+.gps-track-label button{position:static;padding:0;border:0;background:none;color:inherit;text-align:left;font:inherit;text-decoration:underline;text-underline-offset:3px}
+#gpsTrackReadout{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.gps-mark{position:absolute;height:23px;box-sizing:border-box;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:3px;font-size:11px;line-height:23px;text-indent:5px;font-variant-numeric:tabular-nums}
+.gps-place-mark{top:6px;color:#dcf4df;background:#294c3b;border-left:2px solid #8cc4a1}
+.gps-speed-mark{top:33px;color:#ffedbb;background:#4a4128;border-left:2px solid #e8c46b}
