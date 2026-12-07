@@ -13,6 +13,7 @@
    node.style.left=(clip.time+start)*pixelsPerSecond+'px';
    node.style.width=Math.max(1,(end-start)*pixelsPerSecond)+'px';
    node.textContent=text;
+   node.dataset.from=String(clip.time+start);node.dataset.to=String(clip.time+end);
    node.title=text+' · '+clock(clip.time+start)+'–'+clock(clip.time+end);
    marks.append(node);
   }
@@ -20,7 +21,7 @@
   if(!raw)for(const clip of state.clips){
    const overlay=clip.gpsOverlay;
    if(clip.omit||!overlay)continue;
-   if(overlay.place)mark(clip,overlay.placeAt,overlay.placeUntil,overlay.place,'gps-place-mark');
+   if(overlay.place)for(const [a,b] of overlay.placeWindows||[[overlay.placeAt,overlay.placeUntil]])mark(clip,a,b,overlay.place,'gps-place-mark');
    let span=null;
    function finish(){
     if(!span)return;
@@ -44,12 +45,13 @@
    marks.append(hint);
   }
   lane.replaceChildren(marks);
+  window.paintGpsRange?.(state,pixelsPerSecond);
  };
  window.paintGps=()=>{
   // Raw-material review has another time base. Hide instead of showing the wrong data.
   const c=!window.colorDisplayState?.()?api.state?.clips.find(c=>!c.omit&&head>=c.time&&head<c.time+c.to-c.from):null;
   const overlay=c?.gpsOverlay,t=c?head-c.time:0;
-  const label=overlay?.place&&t>=overlay.placeAt&&t<overlay.placeUntil?overlay.place:'';
+  const label=overlay?.place&&(overlay.placeWindows||[[overlay.placeAt,overlay.placeUntil]]).some(([a,b])=>t>=a&&t<b)?overlay.place:'';
   const p=overlay?.speed?.find(point=>t>=point.from&&t<point.to);
   const readout=$('gpsTrackReadout');
   const current=[p?p.speed+' km/h':'',label].filter(Boolean).join(' · ');

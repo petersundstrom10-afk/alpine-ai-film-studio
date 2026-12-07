@@ -30,8 +30,13 @@ def subtitle(segment, number, directory):
                     end = min(seconds(fields[2]), until)
                     if end <= seconds(fields[1]):
                         continue
-                    fields[2] = stamp(end)
-                    line = ','.join(fields)
+                    for start_at, end_at in segment.get('placeWindows', [(seconds(fields[1]), end)]):
+                        start_at, end_at = max(start_at, seconds(fields[1])), min(end_at, end)
+                        if end_at > start_at:
+                            clipped = fields.copy()
+                            clipped[1:3] = [stamp(start_at), stamp(end_at)]
+                            lines.append(','.join(clipped))
+                    continue
             lines.append(line)
         target.write_text('\n'.join(lines) + '\n')
     return str(target.relative_to(directory))
@@ -83,7 +88,7 @@ def segment_key(segments,index):
     segment=segments[index]
     place=segment.get('place')
     return json.dumps([segment['index'],segment['start'],segment['end'],segment.get('rotation'),
-                       segment.get('speed'),place,segment.get('placeAt',.25) if place else None,segment.get('placeUntil') if place else None,
+                       segment.get('speed'),place,segment.get('placeAt',.25) if place else None,segment.get('placeUntil') if place else None, segment.get('placeWindows') if place else None,
                        fade_edges(segments,index)],sort_keys=True)
 
 reuse_segments={}

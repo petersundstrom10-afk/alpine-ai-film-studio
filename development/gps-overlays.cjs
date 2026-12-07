@@ -66,3 +66,61 @@ function trim(segment,from,to){
  return {speed,place:segment.place&&placeUntil>placeAt?segment.place:null,placeAt,placeUntil};
 }
 module.exports={key,prepare,segment,trim,distance};
+
+// Masks use seconds in the original clip so they follow video trims, splits and moves.
+function outsideMasks(start,end,masks){
+ let cursor=start;
+ const spans=[];
+ for(const [a,b] of masks){
+  if(b<=cursor)continue;
+  if(a>=end)break;
+  if(a>cursor)spans.push([cursor,a]);
+  cursor=Math.max(cursor,b);
+ }
+ if(cursor<end)spans.push([cursor,end]);
+ return spans;
+}
+function editMasks(state,clips,range,duration){
+ const bad=()=>Object.assign(Error('Välj ett GPS-intervall inom den färdiga filmen.'),{status:400});
+ if(!range||!Number.isFinite(range.from)||!Number.isFinite(range.to)||typeof range.hide!=='boolean'||!['all','speed','place'].includes(range.kind))throw bad();
+ const from=Math.round(range.from*25)/25,to=Math.round(range.to*25)/25;
+ if(from<0||to>duration+.00001||from>=to)throw bad();
+ state.gpsMasks??={};
+ for(const c of clips){
+  if(c.omit)continue;
+  const start=Math.round((Math.max(from,c.time)-c.time+c.from)*25)/25;
+  const end=Math.round((Math.min(to,c.time+c.to-c.from)-c.time+c.from)*25)/25;
+  if(end<=start)continue;
+  const masks=state.gpsMasks[c.sourceId]??{};
+  for(const kind of range.kind==='all'?['speed','place']:[range.kind]){
+   const prior=masks[kind]||[];
+   if(range.hide){
+    const sorted=[...prior,[start,end]].sort((a,b)=>a[0]-b[0]),merged=[];
+    for(const [a,b] of sorted){
+     const last=merged.at(-1);
+     if(last&&a<=last[1])last[1]=Math.max(last[1],b);
+     else merged.push([a,b]);
+    }
+    masks[kind]=merged;
+   }else{
+    masks[kind]=prior.flatMap(([a,b])=>outsideMasks(a,b,[[start,end]]));
+    if(!masks[kind].length)delete masks[kind];
+   }
+  }
+  if(Object.keys(masks).length)state.gpsMasks[c.sourceId]=masks;
+  else delete state.gpsMasks[c.sourceId];
+ }
+}
+function applyMasks(overlay,masks,offset){
+ if(!masks)return overlay;
+ const visible=(from,to,kind)=>outsideMasks(offset+from,offset+to,masks[kind]||[]).map(([a,b])=>[a-offset,b-offset]);
+ const result={...overlay};
+ if(masks.speed)result.speed=overlay.speed.flatMap(p=>visible(p.from,p.to,'speed').map(([from,to])=>({...p,from,to})));
+ if(masks.place&&overlay.place){
+  result.placeWindows=visible(overlay.placeAt,overlay.placeUntil,'place');
+  if(!result.placeWindows.length)result.place=null;
+ }
+ return result;
+}
+module.exports.editMasks=editMasks;
+module.exports.applyMasks=applyMasks;

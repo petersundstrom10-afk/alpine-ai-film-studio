@@ -28,3 +28,11 @@ button.playback-button{display:inline-flex;align-items:center;justify-content:ce
 .gps-mark{position:absolute;height:23px;box-sizing:border-box;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:3px;font-size:11px;line-height:23px;text-indent:5px;font-variant-numeric:tabular-nums}
 .gps-place-mark{top:6px;color:#dcf4df;background:#294c3b;border-left:2px solid #8cc4a1}
 .gps-speed-mark{top:33px;color:#ffedbb;background:#4a4128;border-left:2px solid #e8c46b}
+
+#gpsTrackEdit{display:block;color:#a8d7b1;font-size:11px;margin-top:3px}
+.gps-track-label{padding-top:5px}
+#gpsEditBar{margin:8px 0;padding:8px;background:#1a2a20;border:1px solid #3c5745}
+#gpsEditBar label{font-size:12px}
+#gpsEditBar input{width:7em}
+#gpsLane{cursor:crosshair;touch-action:none}
+.gps-range{position:absolute;inset-block:1px;border:1px solid #d5efad;background:#b1d89730;pointer-events:none}

@@ -71,6 +71,64 @@ function trim(segment,from,to){
 }
 module.exports={key,prepare,segment,trim,distance};
 
+// Masks use seconds in the original clip so they follow video trims, splits and moves.
+function outsideMasks(start,end,masks){
+ let cursor=start;
+ const spans=[];
+ for(const [a,b] of masks){
+  if(b<=cursor)continue;
+  if(a>=end)break;
+  if(a>cursor)spans.push([cursor,a]);
+  cursor=Math.max(cursor,b);
+ }
+ if(cursor<end)spans.push([cursor,end]);
+ return spans;
+}
+function editMasks(state,clips,range,duration){
+ const bad=()=>Object.assign(Error('Välj ett GPS-intervall inom den färdiga filmen.'),{status:400});
+ if(!range||!Number.isFinite(range.from)||!Number.isFinite(range.to)||typeof range.hide!=='boolean'||!['all','speed','place'].includes(range.kind))throw bad();
+ const from=Math.round(range.from*25)/25,to=Math.round(range.to*25)/25;
+ if(from<0||to>duration+.00001||from>=to)throw bad();
+ state.gpsMasks??={};
+ for(const c of clips){
+  if(c.omit)continue;
+  const start=Math.round((Math.max(from,c.time)-c.time+c.from)*25)/25;
+  const end=Math.round((Math.min(to,c.time+c.to-c.from)-c.time+c.from)*25)/25;
+  if(end<=start)continue;
+  const masks=state.gpsMasks[c.sourceId]??{};
+  for(const kind of range.kind==='all'?['speed','place']:[range.kind]){
+   const prior=masks[kind]||[];
+   if(range.hide){
+    const sorted=[...prior,[start,end]].sort((a,b)=>a[0]-b[0]),merged=[];
+    for(const [a,b] of sorted){
+     const last=merged.at(-1);
+     if(last&&a<=last[1])last[1]=Math.max(last[1],b);
+     else merged.push([a,b]);
+    }
+    masks[kind]=merged;
+   }else{
+    masks[kind]=prior.flatMap(([a,b])=>outsideMasks(a,b,[[start,end]]));
+    if(!masks[kind].length)delete masks[kind];
+   }
+  }
+  if(Object.keys(masks).length)state.gpsMasks[c.sourceId]=masks;
+  else delete state.gpsMasks[c.sourceId];
+ }
+}
+function applyMasks(overlay,masks,offset){
+ if(!masks)return overlay;
+ const visible=(from,to,kind)=>outsideMasks(offset+from,offset+to,masks[kind]||[]).map(([a,b])=>[a-offset,b-offset]);
+ const result={...overlay};
+ if(masks.speed)result.speed=overlay.speed.flatMap(p=>visible(p.from,p.to,'speed').map(([from,to])=>({...p,from,to})));
+ if(masks.place&&overlay.place){
+  result.placeWindows=visible(overlay.placeAt,overlay.placeUntil,'place');
+  if(!result.placeWindows.length)result.place=null;
+ }
+ return result;
+}
+module.exports.editMasks=editMasks;
+module.exports.applyMasks=applyMasks;
+
 return module.exports;})();
 const gpsService=(function(){const module={exports:{}};
 'use strict';
@@ -145,6 +203,64 @@ function trim(segment,from,to){
  return {speed,place:segment.place&&placeUntil>placeAt?segment.place:null,placeAt,placeUntil};
 }
 module.exports={key,prepare,segment,trim,distance};
+
+// Masks use seconds in the original clip so they follow video trims, splits and moves.
+function outsideMasks(start,end,masks){
+ let cursor=start;
+ const spans=[];
+ for(const [a,b] of masks){
+  if(b<=cursor)continue;
+  if(a>=end)break;
+  if(a>cursor)spans.push([cursor,a]);
+  cursor=Math.max(cursor,b);
+ }
+ if(cursor<end)spans.push([cursor,end]);
+ return spans;
+}
+function editMasks(state,clips,range,duration){
+ const bad=()=>Object.assign(Error('Välj ett GPS-intervall inom den färdiga filmen.'),{status:400});
+ if(!range||!Number.isFinite(range.from)||!Number.isFinite(range.to)||typeof range.hide!=='boolean'||!['all','speed','place'].includes(range.kind))throw bad();
+ const from=Math.round(range.from*25)/25,to=Math.round(range.to*25)/25;
+ if(from<0||to>duration+.00001||from>=to)throw bad();
+ state.gpsMasks??={};
+ for(const c of clips){
+  if(c.omit)continue;
+  const start=Math.round((Math.max(from,c.time)-c.time+c.from)*25)/25;
+  const end=Math.round((Math.min(to,c.time+c.to-c.from)-c.time+c.from)*25)/25;
+  if(end<=start)continue;
+  const masks=state.gpsMasks[c.sourceId]??{};
+  for(const kind of range.kind==='all'?['speed','place']:[range.kind]){
+   const prior=masks[kind]||[];
+   if(range.hide){
+    const sorted=[...prior,[start,end]].sort((a,b)=>a[0]-b[0]),merged=[];
+    for(const [a,b] of sorted){
+     const last=merged.at(-1);
+     if(last&&a<=last[1])last[1]=Math.max(last[1],b);
+     else merged.push([a,b]);
+    }
+    masks[kind]=merged;
+   }else{
+    masks[kind]=prior.flatMap(([a,b])=>outsideMasks(a,b,[[start,end]]));
+    if(!masks[kind].length)delete masks[kind];
+   }
+  }
+  if(Object.keys(masks).length)state.gpsMasks[c.sourceId]=masks;
+  else delete state.gpsMasks[c.sourceId];
+ }
+}
+function applyMasks(overlay,masks,offset){
+ if(!masks)return overlay;
+ const visible=(from,to,kind)=>outsideMasks(offset+from,offset+to,masks[kind]||[]).map(([a,b])=>[a-offset,b-offset]);
+ const result={...overlay};
+ if(masks.speed)result.speed=overlay.speed.flatMap(p=>visible(p.from,p.to,'speed').map(([from,to])=>({...p,from,to})));
+ if(masks.place&&overlay.place){
+  result.placeWindows=visible(overlay.placeAt,overlay.placeUntil,'place');
+  if(!result.placeWindows.length)result.place=null;
+ }
+ return result;
+}
+module.exports.editMasks=editMasks;
+module.exports.applyMasks=applyMasks;
 
 return module.exports;})();
 module.exports=function({root,codeRoot,load,sources,save,telemetry,run=execFile,timeoutMs}){
@@ -270,9 +386,12 @@ module.exports = function timeline(root, codeRoot=root) {
       const placeFrom = segment.placeAt ?? .25;
       const placeAt = Math.max(.25,placeFrom-from);
       const place = segment.place && placeFrom+5.8>from && placeAt<to-from-.25 ? segment.place : null;
-      plan.push({...segment,start:segment.start+from,end:segment.start+to,filmTime:duration,
-        speed:measured?speed:(speed.some(point=>point.speed>=90) ? speed : []),place,placeAt,reuse:false,...(measured?gpsOverlays.trim(segment,from,to):{})});
-      clips.at(-1).gpsOverlay=measured?gpsOverlays.trim(segment,from,to):{speed:plan.at(-1).speed,place,placeAt,placeUntil:Math.min(to-from-.25,placeAt+5.8)};
+      const originalOverlay=measured?gpsOverlays.trim(segment,from,to):{
+        speed:speed.some(point=>point.speed>=90)?speed:[],place,placeAt,placeUntil:Math.min(to-from-.25,placeAt+5.8)
+      };
+      const overlay=gpsOverlays.applyMasks(originalOverlay,state.gpsMasks?.[clip.id],from);
+      plan.push({...segment,start:segment.start+from,end:segment.start+to,filmTime:duration,reuse:false,...overlay});
+      clips.at(-1).gpsOverlay=overlay;
       duration = Math.round((duration+to-from)*25)/25;
     }
     const retime = value => {
@@ -286,7 +405,7 @@ module.exports = function timeline(root, codeRoot=root) {
 
   async function snapshot() {
     const data = await load();
-    if (!Object.keys(data.edits).length && !data.order && !data.imports && !data.gps) return null;
+    if (!Object.keys(data.edits).length && !data.order && !data.imports && !data.gps && !data.gpsMasks) return null;
     const {film,duration,retime} = compile(data);
     const [chapters,cues] = await Promise.all(['chapters.json','cues.json'].map(name=>read(path.join(run,name))));
     const retimedChapters = [];
@@ -307,7 +426,7 @@ module.exports = function timeline(root, codeRoot=root) {
 
   function describe(state) {
     const {clips,duration} = compile(state);
-    return {revision:state.revision,gpsVersion:state.gps?createHash('sha256').update(JSON.stringify(state.gps)).digest('hex'):null,clips,duration,canUndo:Boolean(state.undo?.length),canRedo:Boolean(state.redo?.length)};
+    return {revision:state.revision,gpsVersion:(state.gps||state.gpsMasks)?createHash('sha256').update(JSON.stringify([state.gps,state.gpsMasks])).digest('hex'):null,clips,duration,canUndo:Boolean(state.undo?.length),canRedo:Boolean(state.redo?.length)};
   }
 
   async function save(input,largeAI=false) {
@@ -323,7 +442,7 @@ module.exports = function timeline(root, codeRoot=root) {
       if (state.revision!==input.revision) {
         throw Object.assign(new Error('Tidslinjen har ändrats. Ladda om sidan innan du sparar.'),{status:409});
       }
-      const checkpoint = () => JSON.parse(JSON.stringify({edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,gps:state.gps,aiReview:state.aiReview}));
+      const checkpoint = () => JSON.parse(JSON.stringify({edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,gps:state.gps,gpsMasks:state.gpsMasks,aiReview:state.aiReview}));
       const previous = checkpoint();
       state.undo ??= [];
       state.redo ??= [];
@@ -337,9 +456,12 @@ module.exports = function timeline(root, codeRoot=root) {
         if (destination.length>50) destination.shift();
         state.edits=restored.edits;
         state.order=restored.order;
-        state.pieces=restored.pieces;state.imports=restored.imports;state.aiReview=restored.aiReview;state.gps=restored.gps;
+        state.pieces=restored.pieces;state.imports=restored.imports;state.aiReview=restored.aiReview;state.gps=restored.gps;state.gpsMasks=restored.gpsMasks;
       } else {
-      if(input.gps){state.gps=input.gps;}else if(input.mediaImport){
+      if(input.gpsRange){
+       const current=compile(state);
+       gpsOverlays.editMasks(state,current.clips,input.gpsRange,current.duration);
+      }else if(input.gps){state.gps=input.gps;}else if(input.mediaImport){
        const inventory=await sources(state),known=new Set(inventory.map(c=>c.file));
        const selected=input.mediaImport.clips.map((c,i)=>({c,i})).filter(({c})=>!known.has(c.file));
        if(!selected.length)throw Object.assign(Error('Alla filmer i mappen finns redan i projektet.'),{status:400});
@@ -420,7 +542,7 @@ module.exports = function timeline(root, codeRoot=root) {
       const next = describe(state);
       if (!next.duration) throw Object.assign(new Error('Behåll minst ett klipp.'),{status:400});
       state.revision++;
-      await fs.writeFile(pending,JSON.stringify({revision:state.revision,edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,gps:state.gps,aiReview:state.aiReview,undo:state.undo,redo:state.redo}),{flag:'wx'});
+      await fs.writeFile(pending,JSON.stringify({revision:state.revision,edits:state.edits,order:state.order,pieces:state.pieces,imports:state.imports,gps:state.gps,gpsMasks:state.gpsMasks,aiReview:state.aiReview,undo:state.undo,redo:state.redo}),{flag:'wx'});
       await fs.rename(pending,editFile);
       return {...next,revision:state.revision};
     } finally {
@@ -467,6 +589,10 @@ module.exports = function timeline(root, codeRoot=root) {
     }
     let input;
     try { input=JSON.parse(body); } catch { return send(400,{error:'Ogiltig klippändring.'}); }
+    if(input?.gpsRange!==undefined){
+      if(!input.gpsRange||!Number.isInteger(input.revision)||Object.keys(input).some(k=>k!=='revision'&&k!=='gpsRange'))return send(400,{error:'Ogiltig GPS-ändring.'});
+      try{return send(200,await save(input));}catch(e){if(e.status)return send(e.status,{error:e.message});throw e;}
+    }
     if (!input || input.mediaImport!==undefined || input.gps!==undefined || !Number.isInteger(input.revision) || (input.batch!==undefined ? (!Array.isArray(input.batch)||input.history!==undefined) : (input.history === undefined ? !Number.isInteger(input.id) : !['undo','redo'].includes(input.history)))) return send(400,{error:'Ogiltig klippändring.'});
     try { return send(200,await save(input)); }
     catch (error) { if (error.status) return send(error.status,{error:error.message}); throw error; }
