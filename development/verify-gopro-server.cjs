@@ -5,8 +5,10 @@ const {fixture}=require('./verify-gopro.cjs');
  const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'gopro-http-')),root=path.join(tmp,'app'),f=await fixture();let child;
  try{
   await fs.mkdir(root);await fs.mkdir(root+'/tmp');await fs.mkdir(root+'/verktyg');
+  await fs.mkdir(tmp+'/Desktop');await fs.writeFile(root+'/Starta.command','fixture');await fs.writeFile(root+'/studio.cjs','fixture');
   for(const name of ['studio-server.cjs','updates.cjs','timeline.cjs','dialog.cjs','preview-film.cjs','export-timeline.cjs','timeline.html','index.html'])await fs.copyFile(path.join(__dirname,name),path.join(root,name));
   let server=await fs.readFile(root+'/studio-server.cjs','utf8');
+  server=server.replace('const desktopLauncher=createDesktopLauncher(root);','const desktopLauncher=createDesktopLauncher(root,{desktop:'+JSON.stringify(tmp+'/Desktop')+'});');
   assert.ok(server.includes('return module.exports(...args);'));
   // Only test dependency injection. Published runtime has no port/IP override.
   server=server.replace('return module.exports(...args);',`args[1].addresses=()=>['fixture'];args[1].connect=()=>module.exports.transport('127.0.0.1',{port:${f.server.address().port},timeout:1000});return module.exports(...args);`);
@@ -17,6 +19,10 @@ const {fixture}=require('./verify-gopro.cjs');
   let output='';child=spawn(process.execPath,[root+'/studio-server.cjs','--app'],{env:{...process.env,BRA_GRUS_SESSION_KEY:'goprofixture'},stdio:['ignore','pipe','pipe']});child.stdout.on('data',x=>output+=x);child.stderr.on('data',x=>output+=x);
   const url=await new Promise((resolve,reject)=>{let n=0;const timer=setInterval(()=>{const match=output.match(/http:\/\/127\.0\.0\.1:\d+\/goprofixture/);if(match){clearInterval(timer);resolve(match[0]);}else if(++n>80||child.exitCode!==null){clearInterval(timer);reject(Error(output));}},100);});
   const call=async(route,body,origin=new URL(url).origin,method=body===undefined?'GET':'POST')=>{const r=await fetch(url+route,{method,headers:{origin,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json()};};
+  assert.equal((await call('/skrivbord/status')).body.launcher,'alpine-ai-film-studio');
+  assert.equal((await call('/skrivbord/skapa',{},'http://foreign')).status,403);assert.equal((await fs.readdir(tmp+'/Desktop')).length,0);
+  assert.equal((await call('/skrivbord/skapa')).status,405);
+  const iconResult=await call('/skrivbord/skapa',{});assert.equal(iconResult.status,200,JSON.stringify(iconResult));assert.equal((await fs.readdir(tmp+'/Desktop')).length,1);
   const wait=async()=>{for(let i=0;i<200;i++){const s=(await call('/gopro/status')).body;if(!['copying','discovering','importing'].includes(s.state))return s;await new Promise(r=>setTimeout(r,25));}throw Error('Camera job timed out');};
   assert.equal((await call('/gopro/sok',{},'http://foreign')).status,403);
   assert.equal((await call('/gopro/sok',{})).status,202);let s=await wait();assert.equal(s.state,'ready',s.message);
@@ -27,6 +33,7 @@ const {fixture}=require('./verify-gopro.cjs');
   assert.equal((await call('/gopro/avbryt',{},'http://foreign')).status,403);
   s=await wait();assert.equal(s.state,'done',s.message);f.config.slow=false;
   const id=s.result.projectId,route='/p/'+id+'/tidslinje/data',engine=require('./timeline.cjs')(root+'/Projekt/'+id);
+  assert.equal((await call('/p/'+id+'/skrivbord/skapa',{})).body.path,iconResult.body.path);
   const before=(await call(route)).body;assert.equal(before.clips.length,3);assert.equal(before.revision,0);
   assert.equal((await engine.sources()).length,3);assert.equal((await call('/p/'+id+'/gopro/status')).body.state,'done');
   // Importing the same selected files does not append duplicates or create an undo step.

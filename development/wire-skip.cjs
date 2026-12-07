@@ -1,0 +1,12 @@
+'use strict';
+const fs=require('node:fs');
+const file=__dirname+'/auto-editor.cjs';let s=fs.readFileSync(file,'utf8');
+s=s.replace("if(route.endsWith('/avbryt')){cancelled=true;","if(route.endsWith('/avbryt')){cancel();");
+s=s.replace("+' Bedömningen", "+' Bedömningen");
+s=s.replace("+ ' Bedömningen bygger på '","+ (skipped.length?skipped.length+' klipp hoppades över eftersom bildprov inte kunde läsas. De har uteslutits ur utkastet, utan att originalen ändras. Se AI-körningsloggen. ':'')+ ' Bedömningen bygger på '");
+s=s.replace("scope:options.scope,done:0,total:","scope:options.scope,done:0,processed:0,skipped:[],total:");
+fs.writeFileSync(file,s);
+const uiFile=__dirname+'/ui.js';let ui=fs.readFileSync(uiFile,'utf8');
+ui=ui.replace("'AI analyserar bildprov: '+info.done+' av '+info.total+' klipp.'", "'AI analyserar bildprov: '+info.done+' analyserade av '+info.total+' klipp'+(info.skipped?.length?' · '+info.skipped.length+' överhoppade':'')+'.'");
+fs.writeFileSync(uiFile,ui);
+require('./build-ai-engine.cjs');require('./make-view.cjs');

@@ -1,0 +1,26 @@
+'use strict';
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{Readable}=require('node:stream');
+const create=require('./auto-editor.cjs'),reply=require('./mock-global-model.cjs');
+(async()=>{const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'skip-analysis-'));try{
+ const root=tmp+'/app',media=tmp+'/media';await fs.mkdir(root);await fs.mkdir(media);await fs.mkdir(root+'/verktyg');
+ for(const name of ['01-good.mov','02-corrupt.mov','03-hang.mov','04-good.mov'])await fs.writeFile(media+'/'+name,'ORIGINAL');
+ // Real subprocess ignores SIGTERM and hangs; production wrapper must kill and continue.
+ const decoder=root+'/verktyg/ffmpeg';await fs.writeFile(decoder,'#!'+process.execPath+'\n'+`const fs=require('node:fs'),path=require('node:path');const file=process.argv[process.argv.indexOf('-i')+1];if(file.includes('corrupt')){process.stderr.write('Invalid data found when processing input');process.exit(1);}if(file.includes('hang')){fs.writeFileSync(${JSON.stringify(tmp+'/pid')},String(process.pid));process.on('SIGTERM',()=>{});setInterval(()=>{},1000);}else fs.writeFileSync(process.argv.at(-1),Buffer.from([255,216,255,217]));`,{mode:0o755});
+ const projects=require('./timeline.cjs').projects(root,{probe:async()=>({streams:[{codec_type:'video',width:640,height:360,duration:20}],format:{}})});
+ const p=await projects.create({name:'Synthetic',source:media,minutes:1,instructions:'Synthetic private directions'}),dir=await projects.resolve(p.id),timeline=require('./timeline.cjs')(dir);
+ const state=async()=>{let s;await timeline.handle({method:'GET'},(code,data)=>s=data,'/tidslinje/data');return s;};
+ let modelCalls=0;const ask=async(prompt,images)=>{if(!images.length)return reply(prompt);modelCalls++;assert.equal(images.length,3);return {score:1,keep:true,from:1,to:8,observations:'Synthetic evidence',reason:'Synthetic',imageIndices:[0,1,2]};};
+ let editor=create(dir,root,timeline,{model:ask,frameTimeoutMs:2000});await editor.start(0,{minutes:1,scope:'all',samples:3});await editor.finished();let result=await editor.status();assert.equal(result.state,'ready',result.runReport);assert.equal(result.done,2,result.runReport);assert.equal(result.processed,4);assert.equal(result.skipped.length,2);assert.equal(result.skipped[1].code,'FRAME_TIMEOUT');assert.equal(modelCalls,2);assert.match(result.message,/2 klipp hoppades över/);assert.match(result.runReport,/03-hang.mov/);assert.ok(!result.runReport.includes('Synthetic private directions'));
+ const pid=Number(await fs.readFile(tmp+'/pid'));await new Promise(r=>setTimeout(r,50));assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');
+ const cut=await state();assert.equal(cut.revision,1);assert.deepEqual(cut.clips.map(c=>c.omit),[false,true,true,false]);assert.equal(cut.duration,14);
+ const evidence=JSON.parse(await fs.readFile(result.analysisDir+'/analysis.json'));assert.deepEqual(evidence.evidence.map(e=>e.clipId),[0,3]);assert.equal(evidence.skipped.length,2);
+ const change=async(body)=>timeline.handle(Object.assign(Readable.from([JSON.stringify(body)]),{method:'PUT',headers:{host:'x',origin:'http://x'}}),(code,data)=>assert.equal(code,200,data.error),'/tidslinje/data');
+ await change({revision:1,history:'undo'});assert.equal((await state()).duration,80);await change({revision:2,history:'redo'});assert.equal((await state()).duration,14);await change({revision:3,history:'undo'});
+ const hooks={model:ask,extract:async(f,t,out)=>fs.writeFile(out,Buffer.from([255,216,255,217]))};
+ await fs.rename(media+'/02-corrupt.mov',media+'/missing.backup');editor=create(dir,root,timeline,hooks);await editor.start(4,{minutes:1,scope:'all'});await editor.finished();result=await editor.status();assert.equal(result.state,'ready',result.message);assert.equal(result.skipped[0].code,'SOURCE_MISSING');await change({revision:5,history:'undo'});
+ editor=create(dir,root,timeline,{...hooks,extract:async()=>{throw Error('Decoder failure');}});await editor.start(6,{minutes:1,scope:'all'});await editor.finished();result=await editor.status();assert.equal(result.error.code,'NO_READABLE_CLIPS');assert.equal(result.skipped.length,4);assert.equal((await state()).revision,6);
+ editor=create(dir,root,timeline,{...hooks,extract:async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});}});await editor.start(6);await editor.finished();result=await editor.status();assert.equal(result.error.code,'ENOSPC');assert.equal(result.skipped.length,0);
+ editor=create(dir,root,timeline,{...hooks,extract:()=>new Promise(()=>{})});await editor.start(6);await new Promise(r=>setTimeout(r,20));editor.cancel();await editor.finished();assert.equal((await editor.status()).state,'cancelled');assert.equal((await state()).revision,6);
+ for(const f of await fs.readdir(media))assert.equal(await fs.readFile(media+'/'+f,'utf8'),'ORIGINAL');
+ console.log('PASS unreadable/missing film skip; actual hanging decoder killed; later clips analyzed; no fake evidence; one revision/undo/redo; all bad preserves timeline; full disk stops; cancellation interrupts frame; originals preserved. Synthetic media/model/decoder.');
+ }finally{await fs.rm(tmp,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1;});
